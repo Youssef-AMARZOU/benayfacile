@@ -515,6 +515,8 @@ def _dimensionner_semelle(inp, unite: str):
     ns_n = inp.ns_kn * 1000.0
     nu_n = nu_kn * 1000.0
     a_m, b_m = inp.a_poteau_cm / 100.0, inp.b_poteau_cm / 100.0
+    # un rectangle a un coin de chaque côté : la contrainte extrême ne dépend pas du signe des moments
+    mx, my = abs(inp.Mx_knm), abs(inp.My_knm)
     # aire semelle: d'abord centrée
     # si moments: dimensionner sur σmax côté sollicité (itération)
     B = max(a_m, b_m) + 0.6
@@ -523,9 +525,9 @@ def _dimensionner_semelle(inp, unite: str):
         area = A * B
         sig_max = ns_n / area
         sig_min = ns_n / area
-        if inp.Mx_knm or inp.My_knm:
-            sig_max = ns_n / area + 6 * inp.Mx_knm * 1000 / (A * B**2) + 6 * inp.My_knm * 1000 / (B * A**2)
-            sig_min = ns_n / area - 6 * inp.Mx_knm * 1000 / (A * B**2) - 6 * inp.My_knm * 1000 / (B * A**2)
+        if mx or my:
+            sig_max = ns_n / area + 6 * mx * 1000 / (A * B**2) + 6 * my * 1000 / (B * A**2)
+            sig_min = ns_n / area - 6 * mx * 1000 / (A * B**2) - 6 * my * 1000 / (B * A**2)
         if sig_max <= sigma_sol_pa and sig_min >= 0:
             break
         # augmenter
@@ -562,8 +564,8 @@ def _dimensionner_semelle(inp, unite: str):
     # poinçonnement
     uc = 2 * (a_m + b_m + 2 * h_m)
     nu_poinc = 0.045 * uc * h_m * inp.fc28_mpa * 1e6 / GAMMA_B / 1000.0
-    sig_max_pa = ns_n / (A * B) + 6 * inp.Mx_knm * 1000 / (A * B**2) + 6 * inp.My_knm * 1000 / (B * A**2) if (inp.Mx_knm or inp.My_knm) else ns_n / (A * B)
-    sig_min_pa = ns_n / (A * B) - 6 * inp.Mx_knm * 1000 / (A * B**2) - 6 * inp.My_knm * 1000 / (B * A**2) if (inp.Mx_knm or inp.My_knm) else ns_n / (A * B)
+    sig_max_pa = ns_n / (A * B) + 6 * mx * 1000 / (A * B**2) + 6 * my * 1000 / (B * A**2) if (mx or my) else ns_n / (A * B)
+    sig_min_pa = ns_n / (A * B) - 6 * mx * 1000 / (A * B**2) - 6 * my * 1000 / (B * A**2) if (mx or my) else ns_n / (A * B)
     from common import audit_ligne
     res = {
         "type": unite,
@@ -590,7 +592,7 @@ def _dimensionner_semelle(inp, unite: str):
     if not res["poinconnement"]["ok"]:
         res["avertissements"].append("Poinçonnement non vérifié : augmenter H ou fc28.")
     res["audit"] = [
-        audit_ligne("σ = N/(A B)", ns_n / (A * B) / 1e5, res["sigma_max_bar"] if not (inp.Mx_knm or inp.My_knm) else res["sigma_max_bar"], 0.05),
+        audit_ligne("σ = N/(A B)", ns_n / (A * B) / 1e5, res["sigma_max_bar"] if not (mx or my) else res["sigma_max_bar"], 0.05),
         audit_ligne("As = Nu (A-a)/(8 d σs)", nu_n * (A - a_m) / (8 * d_m * sigma_s_elu(inp.fe_mpa) * 1e6) * 1e4, as_x, 0.05),
         audit_ligne("Q × P = T (poids semelle)", A * B * h_m * 2.5, res["poids_T"], 0.05),
     ]
@@ -620,7 +622,7 @@ def voile(inp: VoileInput):
     L = inp.longueur_m
     area = ep_m * L
     n_n = inp.n_kn * 1000.0
-    m_nm = inp.m_knm * 1000.0
+    m_nm = abs(inp.m_knm) * 1000.0      # le moment tend une rive ou l'autre : même section aux deux
     sigma_c = n_n / area / 1e6
     sigma_b = 6 * m_nm / (ep_m * L**2) / 1e6 if L else 0.0
     sig_max, sig_min = sigma_c + sigma_b, sigma_c - sigma_b
@@ -642,7 +644,7 @@ def voile(inp: VoileInput):
         as_horiz_min = max(0.002 * area * 1e4, 4.0 * L)
         mode = "section partiellement comprimée — aciers de rive dimensionnés"
     taux_c = sig_max / (0.6 * inp.fc28_mpa)
-    tau_u = (inp.v_kn * 1000.0) / area / 1e6 if area else 0.0
+    tau_u = (abs(inp.v_kn) * 1000.0) / area / 1e6 if area else 0.0
     tau_lim = 0.15 * inp.fc28_mpa / GAMMA_B
     att = []
     if not pleine_compression and taux_c >= 1:
