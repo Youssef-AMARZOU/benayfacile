@@ -710,6 +710,29 @@ def _section_barre(barre, struct, type_section: int) -> Tuple[str, Optional[Tupl
     return nom, None
 
 
+def lire_gamma(barre) -> Optional[float]:
+    """Angle gamma de la barre (rotation de la section autour de son axe) ; None s'il n'est pas lisible."""
+    try:
+        return float(barre.Gamma)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    except Exception:       # erreur COM : même conséquence, orientation inconnue
+        return None
+
+
+def orientation_a_confirmer(dims: Optional[Tuple[float, float]], gamma: Optional[float]) -> Optional[str]:
+    """Motif de doute sur le sens des côtés du poteau dans le plan, ou None. Aucune cote n'est tournée ici.
+    L'unité de gamma n'est pas confirmée : un angle droit est reconnu en degrés comme en radians."""
+    if not dims:
+        return None
+    droit = gamma is None or abs(math.remainder(gamma, 90.0)) < 1e-3 or (
+        abs(gamma) < 2 * math.pi + 1e-3 and abs(math.remainder(gamma, math.pi / 2)) < 1e-3)
+    if dims[0] == dims[1] and droit:
+        return None         # section carrée : identique après un quart de tour
+    return ("orientation du poteau à confirmer : angle gamma "
+            + ("illisible" if gamma is None else f"= {gamma:g} dans Robot"))
+
+
 def sens_compression(elements: Sequence[List[dict]]) -> int:
     """Signe (+1 ou −1) de la compression dans les valeurs lues : celui de la charge totale sous le premier ELS
     (à défaut, la première combinaison), puisqu'un bâtiment descend ses charges vers le sol."""
@@ -868,6 +891,8 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
 
     poteaux, poutres, pieds = [], [], {}
     points_poteaux: List[Tuple[dict, List[dict]]] = []
+    orientations: Dict[str, Optional[str]] = {}
+    gammas_illisibles = 0
     infos_poutres = []
     # semelle sous un poteau dont le pied ne repose ni sur la tête d'un autre poteau ni sur un plancher porté
     # (poteau naissant) : fondations à plusieurs altitudes et terrain en pente compris
@@ -896,6 +921,9 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
                   "nu_kn": None, "ns_kn": None, "mx_knm": None, "my_knm": None,      # remplis une fois le signe de N connu
                   "cas_non_lus": non_lus,
                   "section_robot": section_nom}
+            gamma = lire_gamma(barre)
+            gammas_illisibles += gamma is None
+            orientations[el["id"]] = orientation_a_confirmer(dims, gamma)
             poteaux.append(el)
             points_poteaux.append((el, points))
             sur_tete = (round(bas[0], 2), round(bas[1], 2), round(bas[2], 2)) in tetes
@@ -922,12 +950,16 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
         remarques.append(inverse[0].upper() + inverse[1:] + ".")
     for el, points in points_poteaux:
         el["combinaisons"] = signer(points, sens)
-        el["a_confirmer"] = [inverse] if inverse else []
+        el["a_confirmer"] = [m for m in (inverse, orientations[el["id"]]) if m]
         u, s = principale(el["combinaisons"], "ELU"), principale(el["combinaisons"], "ELS")
         if u:
             el.update(nu_kn=u["n_kn"], mx_knm=u["mx_knm"], my_knm=u["my_knm"])
         if s:
             el["ns_kn"] = s["n_kn"]
+
+    if gammas_illisibles:
+        remarques.append(f"Orientation : angle gamma illisible pour {gammas_illisibles} poteau(x) ; "
+                         "le sens des sections dans le plan est à confirmer dans Robot.")
 
     autres = [{"id": f"I{num}", "nom": f"Barre {num}", "genre": "barre inclinée",
                "pts": [[round(c, 3) for c in p1], [round(c, 3) for c in p2]]} for num, p1, p2 in inclinees]
@@ -970,7 +1002,8 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
                          # N, Mx et My de la même combinaison ELS : contrôle de la contrainte du sol
                          "ns_kn": s["n_kn"] if s else None, "mx_knm": s["mx_knm"] if s else None,
                          "my_knm": s["my_knm"] if s else None, "nu_kn": u["n_kn"] if u else None,
-                         "combinaisons": appui, "cas_non_lus": non_lus})
+                         "combinaisons": appui, "cas_non_lus": non_lus,
+                         "a_confirmer": [m for m in (orientations[pot["id"]],) if m]})
 
     # voiles : panneaux verticaux ; géométrie lue, efforts réduits à saisir (non exposés simplement par l'API)
     # dalles et balcons : panneaux horizontaux ; géométrie et épaisseur lues, charges g et q à saisir

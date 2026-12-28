@@ -123,6 +123,7 @@ const CONSEILS = [
   [/aciers comprimés/, "Augmentez la hauteur de la poutre pour éviter les aciers comprimés."],
   [/poinçonnement/, "Augmentez l'épaisseur H de la semelle ou fc28."],
   [/^soulèvement/, "L'élément est tendu sous cette combinaison : justifiez l'ancrage ou le lestage à part."],
+  [/orientation du poteau/, "Vérifiez dans Robot le sens du grand côté du poteau en plan ; l'élément reste hors des plans d'ici là."],
   [/signe de N/, "Vérifiez dans Robot qu'un poteau comprimé a bien un effort FX positif."],
   [/traction sous la semelle/, "Agrandissez la semelle ou recentrez la charge."],
   [/0,6 fc28/, "Augmentez l'épaisseur du voile ou fc28."],
