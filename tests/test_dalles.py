@@ -106,6 +106,18 @@ def test_dalle_portant_dans_un_seul_sens():
     assert rep["repartition"] and rep["as_retenue_cm2_m"] >= r["resultats"]["x_travee"]["ferraillage"]["as_fournie_cm2_m"] / 4
 
 
+def test_dalle_trop_mince_a_revoir_et_non_en_panne():
+    """lx = 6 m, ly = 20 m, h = 9 cm : aucune nappe HA ne convient. Le calcul doit le dire, pas échouer.
+    À la main : g = 25 × 0,09 + 1,5 = 3,75 ; pu = 1,35 × 3,75 + 1,5 × 1,5 = 7,3125 kN/m² ;
+    M0x = 7,3125 × 6² / 8 = 32,91 ; Mtx = 0,85 × 32,91 = 27,97 kN·m/m ; répartition = As/4 (A.8.2,41)."""
+    r = D.dalle(D.DalleInput(lx_m=6, ly_m=20, h_cm=9, g_sup_kn_m2=1.5, q_kn_m2=1.5, continuite="rive"))
+    xt, yt = r["resultats"]["x_travee"], r["resultats"]["y_travee"]
+    assert xt["m_elu_knm"] == pytest.approx(27.97, abs=0.01)
+    assert xt["ferraillage"]["inconstructible"] and xt["as_retenue_cm2_m"] > 0
+    assert yt["as_retenue_cm2_m"] == pytest.approx(xt["as_retenue_cm2_m"] / 4, abs=0.01)
+    assert not r["verifie"] and any("augmentez l'épaisseur" in x for x in r["remarques"])
+
+
 def test_portees_inversees_et_entrees_invalides():
     a = D.dalle(D.DalleInput(lx_m=5, ly_m=4, h_cm=16, g_sup_kn_m2=1.5, q_kn_m2=1.5))
     assert (a["lx_m"], a["ly_m"]) == (4, 5)

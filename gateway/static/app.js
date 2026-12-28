@@ -3,8 +3,9 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+const PROJET_VIERGE = { projet: '', client: '', site: '', indice: 'A', objet: '', architecte: '', controle: '', laboratoire: '', phase: 'Exécution' };
 const state = {
-  project: { projet: '', client: '', site: '', indice: 'A', objet: '', architecte: '', controle: '', laboratoire: '', phase: 'Exécution' },   // projet de l'utilisateur, vierge au démarrage
+  project: { ...PROJET_VIERGE },   // projet de l'utilisateur, vierge au démarrage
   robot: null,
   sismique: null,
   poteaux: [], poutres: [], semelles_isolees: [], semelles_filantes: [], voiles: [], dalles: [], balcons: [], planchers: [],
@@ -95,8 +96,17 @@ function libelleChamp(id) {
   const l = document.querySelector(`label[for="${id}"]`);
   return l ? l.textContent.replace(/\s*\([^)]*\)\s*$/, '').replace(/\s+—.*$/, '').trim() : id;
 }
+/* Ajoute ou retire un texte de description, sans toucher aux autres (l'aide du champ reste annoncée). */
+function decrire(input, id, ajouter) {
+  const ids = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter(x => x && x !== id);
+  if (ajouter) ids.push(id);
+  if (ids.length) input.setAttribute('aria-describedby', ids.join(' ')); else input.removeAttribute('aria-describedby');
+}
+function champCorrige(input) {
+  input.classList.remove('invalide'); input.removeAttribute('aria-invalid'); decrire(input, `${input.id}-erreur`, false);
+}
 function effacerErreurs(racine = document) {
-  racine.querySelectorAll('.invalide').forEach(i => { i.classList.remove('invalide'); i.removeAttribute('aria-invalid'); i.removeAttribute('aria-describedby'); });
+  racine.querySelectorAll('.invalide').forEach(champCorrige);
   racine.querySelectorAll('.erreur-champ').forEach(p => p.remove());
 }
 function afficherErreur(el, e, champs = {}, prefixe = '') {
@@ -110,9 +120,9 @@ function afficherErreur(el, e, champs = {}, prefixe = '') {
       const lib = libelleChamp(id);
       const p = document.createElement('p');
       p.className = 'erreur-champ'; p.id = `${id}-erreur`; p.textContent = `${lib} ${c.message}.`;
-      input.classList.add('invalide'); input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', p.id);
+      input.classList.add('invalide'); input.setAttribute('aria-invalid', 'true'); decrire(input, p.id, true);
       input.closest('.field').appendChild(p);
-      input.addEventListener('input', () => { input.classList.remove('invalide'); input.removeAttribute('aria-invalid'); p.remove(); }, { once: true });
+      input.addEventListener('input', () => { champCorrige(input); p.remove(); }, { once: true });
       lignes.push(`${lib} ${c.message}`);
       premier = premier || input;
     } else {
@@ -156,8 +166,84 @@ function kv(items) {
 function renderRaw(r) { return `<details class="brut"><summary>Détail brut (JSON)</summary><pre class="raw">${esc(JSON.stringify(r, null, 2))}</pre></details>`; }
 function warns(list) { return (list || []).map(w => `<p class="warn">${esc(w)}</p>`).join(''); }
 function notes(list) { return (list || []).map(w => `<p class="note">${esc(w)}</p>`).join(''); }
+
+/* ---------- annonces (lecteurs d'écran) ----------
+   Une phrase courte par événement : les zones de résultat, trop longues, ne sont pas lues en entier. */
+let minuterieAnnonce = 0;
+function annoncer(...contenus) {
+  const zone = $('annonce'); if (!zone) return;
+  zone.replaceChildren();   // vidée puis remplie : un message identique au précédent est relu
+  clearTimeout(minuterieAnnonce);
+  minuterieAnnonce = setTimeout(() => zone.replaceChildren(...contenus.flatMap(c => [c, ' '])), 60);
+}
+
+/* ---------- un seul traitement à la fois par bouton ----------
+   « aria-disabled » et non « disabled » : le bouton garde le focus pendant l'attente. */
+function occuper(boutons, oui) {
+  for (const id of boutons) {
+    const b = $(id);
+    if (oui) { b.setAttribute('aria-busy', 'true'); b.setAttribute('aria-disabled', 'true'); }
+    else { b.removeAttribute('aria-busy'); b.removeAttribute('aria-disabled'); }
+  }
+}
+const occupe = (id) => $(id).getAttribute('aria-busy') === 'true';
+function auClic(id, traiter) {
+  $(id).addEventListener('click', async () => {
+    if (occupe(id)) return;
+    occuper([id], true);
+    try { await traiter(); } finally { occuper([id], false); }
+  });
+}
+
+/* ---------- résultats et données ----------
+   SUIVIS[zone de résultat] : boutons qui utilisent le résultat, bilan éventuel. Une donnée modifiée
+   après le calcul rend le résultat périmé : il reste lisible, signalé, et ne peut plus être utilisé. */
+const SUIVIS = {};
+const PERIME = '<p class="perime">Données modifiées : relancez le calcul.</p>';
+function suivre(resId, boutons, zoneDonnees, bilan = null) {
+  SUIVIS[resId] = { boutons, bilan, enCours: false, modifie: false };
+  const modifie = (e) => { if (!/-(nom|niveau|regroup)$/.test(e.target.id)) perimer(resId); };
+  zoneDonnees.addEventListener('input', modifie);
+  zoneDonnees.addEventListener('change', modifie);
+}
+function activerBoutons(resId, oui) { SUIVIS[resId].boutons.forEach(id => { $(id).disabled = !oui; }); }
+/* Rend vrai si le résultat vient d'être marqué périmé. */
+function perimer(resId) {
+  const s = SUIVIS[resId], el = $(resId);
+  if (s.enCours) { s.modifie = true; return false; }   // marqué à la fin du calcul en cours
+  if (el.classList.contains('est-perime') || !el.querySelector('.guide-verdict, .bilan')) return false;
+  el.classList.add('est-perime');
+  el.insertAdjacentHTML('beforebegin', PERIME);
+  if (s.bilan) $(s.bilan).innerHTML = PERIME;
+  activerBoutons(resId, false);
+  annoncer('Données modifiées : relancez le calcul.');
+  return true;
+}
+function oublier(resId) {
+  const s = SUIVIS[resId], el = $(resId);
+  el.classList.remove('est-perime');
+  if (el.previousElementSibling?.classList.contains('perime')) el.previousElementSibling.remove();
+  if (s.bilan) $(s.bilan).innerHTML = '';
+  activerBoutons(resId, false);
+}
+function conclure(resId) {
+  const s = SUIVIS[resId], verdict = $(resId).querySelector('.guide-verdict');
+  s.enCours = false;
+  const phrases = verdict ? [...verdict.querySelectorAll(':scope > strong, :scope > span')]
+    : s.bilan ? [...$(s.bilan).querySelectorAll('strong')] : [];
+  if (phrases.length) annoncer(...phrases.map(p => p.cloneNode(true)));
+  if (s.modifie) perimer(resId);
+}
+/* Bouton « <préfixe>-calc », résultat « <préfixe>-res », bouton « <préfixe>-add ». */
+function auCalcul(prefixe, calculer) {
+  const res = `${prefixe}-res`, bouton = `${prefixe}-calc`;
+  suivre(res, [`${prefixe}-add`], $(bouton).closest('.card'));
+  auClic(bouton, async () => { try { await calculer(); } finally { conclure(res); } });
+}
+
 function spinner(el) {
   effacerErreurs(el.closest('.tab') || document);
+  if (SUIVIS[el.id]) { oublier(el.id); SUIVIS[el.id].enCours = true; SUIVIS[el.id].modifie = false; }
   el.innerHTML = '<p class="small" role="status"><span class="spinner"></span>Calcul en cours…</p>';
 }
 
@@ -204,64 +290,137 @@ async function dossierPlansDxf(lot, trame, el, dalles, regroupement) {
   el.innerHTML = '<span class="spinner"></span>Dessin des plans…';
   const p = state.project;
   const r = await api('/api/dxf/plans', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ projet: p.projet, client: p.client, site: p.site, indice: p.indice, lot,
+    body: JSON.stringify({ projet: p.projet, client: p.client, site: p.site, indice: p.indice,
+      architecte: p.architecte, controle: p.controle, lot,
       trame_x_m: trame?.x || [], trame_y_m: trame?.y || [], dalles: dalles || [], regroupement: regroupement || 'type', bureau: state.bureau }) });
   const url = '/api/dxf/download/' + encodeURIComponent(r.fichier);
   const types = Object.entries(r.types).filter(([, n]) => n).map(([f, n]) => `${n} ${f}`).join(', ');
-  const planches = r.planches.map((t, i) => `<li>${String(i + 1).padStart(2, '0')} ${esc(t)}</li>`).join('');
+  const gardes = r.pages_de_garde || [];
+  const planches = gardes.map(t => `<li>00 ${esc(t)}</li>`).join('')
+    + r.planches.map((t, i) => `<li>${String(i + 1).padStart(2, '0')} ${esc(t)}</li>`).join('');
   const nv = r.niveaux_dessines || [];
-  el.innerHTML = `<b>${r.planches.length} planches A1</b>, une par onglet de présentation dans AutoCAD (en bas de l'écran)`
+  el.innerHTML = `<b>${gardes.length + r.planches.length} planches A1</b>, une par onglet de présentation dans AutoCAD (en bas de l'écran)`
     + (nv.length ? `, dont ${r.planches_coffrage} plans de coffrage couvrant ${nv.length} niveaux (${esc(nv[0])} à ${esc(nv[nv.length - 1])})` : '')
     + ' :'
     + `<ol class="planches">${planches}</ol>`
     + `${types} — ${r.elements_dessines} éléments dessinés, ${Math.round(r.poids_total_kg).toLocaleString('fr-FR')} kg d'acier.`
     + (r.elements_non_dessines ? ` <span class="warn-inline">${r.elements_non_dessines} non dessinés (à revoir).</span>` : '')
     + `<br><a class="btn small" href="${url}" download="${esc(r.fichier)}">Télécharger ${esc(r.fichier)}</a>`;
+  annoncer('Plans DXF prêts.');
 }
 function addToSynthesis(type, item) {
   state[type].push(item);
   renderSynthesis();
   toast(`Élément ajouté à la synthèse (${type}).`);
 }
-function toast(msg) {
+/* Message bref, en bas de l'écran. Avec « annuler » : un bouton remet l'état précédent.
+   Une seule annulation est proposée à la fois : la dernière action. */
+function toast(msg, annuler = null) {
+  const zone = $('toasts');
+  if (annuler) fermerAnnulation();
   const t = document.createElement('div');
-  t.className = 'toast'; t.setAttribute('role', 'status');
-  t.textContent = msg;
-  document.body.appendChild(t);
-  setTimeout(() => t.remove(), 2600);
+  t.className = 'toast';
+  const texte = document.createElement('span'); texte.textContent = msg; t.append(texte);
+  if (annuler) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = 'Annuler';
+    b.addEventListener('click', () => { t.remove(); annuler(); });
+    t.append(b);
+  }
+  let minuterie = 0;
+  const attendre = () => { clearTimeout(minuterie); minuterie = setTimeout(() => t.remove(), annuler ? 10000 : 6000); };
+  for (const ev of ['pointerenter', 'focusin']) t.addEventListener(ev, () => clearTimeout(minuterie));
+  for (const ev of ['pointerleave', 'focusout']) t.addEventListener(ev, attendre);
+  zone.append(t);
+  attendre();
 }
+function fermerAnnulation() { $('toasts').querySelectorAll('.toast:has(button)').forEach(t => t.remove()); }
+
+/* ---------- identité du projet ---------- */
+function definirProjet(valeurs) {
+  state.project = { ...PROJET_VIERGE, ...valeurs };
+  for (const k of Object.keys(PROJET_VIERGE)) { const f = $('sy-' + k); if (f) f.value = state.project[k]; }
+  renderCartouche();
+}
+/* L'exemple apporte sa propre identité, clairement marquée. Celle de l'utilisateur est mise de côté
+   et revient dès qu'un vrai modèle est lu ; ce qui a été saisi entre-temps est gardé. */
+let miseDeCote = null;
+function identiteExemple(site) {
+  const pose = { ...PROJET_VIERGE, projet: 'Exemple — immeuble R+4', client: 'Démonstration', site };
+  if (!miseDeCote) miseDeCote = { avant: state.project, pose };
+  definirProjet(pose);
+}
+function quitterExemple() {
+  if (!miseDeCote) return;
+  const { avant, pose } = miseDeCote, garde = { ...avant };
+  for (const k of Object.keys(PROJET_VIERGE)) if (state.project[k] !== pose[k]) garde[k] = state.project[k];
+  miseDeCote = null;
+  definirProjet(garde);
+}
+
+const GROUPES_SYNTHESE = [
+  ['poteaux', 'Poteaux'], ['poutres', 'Poutres'],
+  ['semelles_isolees', 'Semelles isolées'], ['semelles_filantes', 'Semelles filantes'], ['voiles', 'Voiles'],
+  ['dalles', 'Dalles'], ['balcons', 'Balcons'], ['planchers', 'Planchers'],
+];
+/* État des éléments, pour revenir en arrière quand une action en remplace. */
+function instantane() {
+  const garde = {};
+  for (const k of ['robot', 'sismique', 'lot', 'trame', 'dallesModele', 'project']) garde[k] = state[k];
+  for (const [k] of GROUPES_SYNTHESE) garde[k] = state[k];
+  const cote = miseDeCote;
+  return () => { Object.assign(state, garde); miseDeCote = cote; definirProjet(state.project); renderSynthesis(); };
+}
+const elementsPresents = () => !!state.sismique || GROUPES_SYNTHESE.some(([k]) => state[k].length > 0);
+
+function descriptionElement(key, item) {
+  if (key === 'poteaux') return `${item.a_cm}×${item.b_cm} cm — Nu ${item.nu_kn} kN — ${item.ferraillage?.choix || ''}`;
+  if (key === 'poutres') return `b×h ${item.b_cm}×${item.h_cm} cm — ${item.mu_knm != null ? `Mu ${item.mu_knm} kN.m` : `μ ${item.mu}`} — ${item.ferraillage?.choix || ''}`;
+  if (key === 'voiles') return `L = ${item.longueur_m} m — σmax ${item.sigma_max_mpa} MPa`;
+  if (key === 'dalles') return `${item.lx_m} × ${item.ly_m} m, h ${item.h_cm} cm — travée x ${item.resultats?.x_travee?.ferraillage?.choix || '—'}`;
+  if (key === 'planchers') return `${item.designation}, travées ${item.travees_m.join(' ; ')} m — ${item.methode}`;
+  if (key === 'balcons') return `l = ${item.longueur_m} m, h ${item.h_cm} cm — nappe sup. ${item.nappe_superieure?.ferraillage?.choix || '—'}`;
+  return `A ${item.A_m} × B ${item.B_m} — H ${item.H_m} m — ${item.acier_x} / ${item.acier_y}`;
+}
+const titreElement = (label, item, i) => (item.nom ? `${item.nom}${item.niveau ? ' · ' + item.niveau : ''}` : `${label} #${i + 1}`);
+const boutonRetirer = (key, i, titre) => `<button type="button" data-del="${key}" data-idx="${i}" aria-label="${esc(`Retirer ${titre}`)}" title="${esc(`Retirer ${titre}`)}"><span aria-hidden="true">✕</span></button>`;
+const GROUPE_COURT = 5;          // au-delà, un groupe est replié : les livrables restent à portée
+const groupesChoisis = {};       // groupes ouverts ou fermés par l'utilisateur
 function renderSynthesis() {
   const box = $('synthesis-items'); if (!box) return;
-  const groups = [
-    ['poteaux', 'Poteaux'], ['poutres', 'Poutres'],
-    ['semelles_isolees', 'Semelles isolées'], ['semelles_filantes', 'Semelles filantes'], ['voiles', 'Voiles'],
-    ['dalles', 'Dalles'], ['balcons', 'Balcons'], ['planchers', 'Planchers'],
-  ];
-  let html = '';
-  if (state.robot) html += `<li><span><b>Modèle Robot</b> — ${esc(state.robot.nom)} <span class="badge">${esc(state.robot.mode || 'simulation')}</span></span><button data-del="robot">✕</button></li>`;
-  if (state.sismique) html += `<li><span><b>Vérification sismique</b> — F = ${esc(state.sismique.F_base_kn)} kN · T = ${esc(state.sismique.T_s)} s <span class="badge">RPS 2000 v2011</span></span><button data-del="sismique">✕</button></li>`;
-  for (const [key, label] of groups) {
-    state[key].forEach((item, i) => {
-      let desc = '';
-      if (key === 'poteaux') desc = `${item.a_cm}×${item.b_cm} cm — Nu ${item.nu_kn} kN — ${item.ferraillage?.choix || ''}`;
-      else if (key === 'poutres') desc = `b×h ${item.b_cm}×${item.h_cm} cm — ${item.mu_knm != null ? `Mu ${item.mu_knm} kN.m` : `μ ${item.mu}`} — ${item.ferraillage?.choix || ''}`;
-      else if (key === 'voiles') desc = `L = ${item.longueur_m} m — σmax ${item.sigma_max_mpa} MPa`;
-      else if (key === 'dalles') desc = `${item.lx_m} × ${item.ly_m} m, h ${item.h_cm} cm — travée x ${item.resultats?.x_travee?.ferraillage?.choix || '—'}`;
-      else if (key === 'planchers') desc = `${item.designation}, travées ${item.travees_m.join(' ; ')} m — ${item.methode}`;
-      else if (key === 'balcons') desc = `l = ${item.longueur_m} m, h ${item.h_cm} cm — nappe sup. ${item.nappe_superieure?.ferraillage?.choix || '—'}`;
-      else desc = `A ${item.A_m} × B ${item.B_m} — H ${item.H_m} m — ${item.acier_x} / ${item.acier_y}`;
-      const titre = item.nom ? `${item.nom}${item.niveau ? ' · ' + item.niveau : ''}` : `${label} #${i + 1}`;
-      html += `<li><span><b>${esc(titre)}</b> — ${esc(desc)}</span><button data-del="${key}" data-idx="${i}">✕</button></li>`;
-    });
+  let html = '', seuls = '';
+  if (state.robot) seuls += `<li><span><b>Modèle Robot</b> — ${esc(state.robot.nom)} <span class="badge">${esc(state.robot.mode || 'simulation')}</span></span>${boutonRetirer('robot', 0, 'Modèle Robot')}</li>`;
+  if (state.sismique) seuls += `<li><span><b>Vérification sismique</b> — F = ${esc(state.sismique.F_base_kn)} kN · T = ${esc(state.sismique.T_s)} s <span class="badge">RPS 2000 v2011</span></span>${boutonRetirer('sismique', 0, 'Vérification sismique')}</li>`;
+  if (seuls) html += `<ul class="items-list">${seuls}</ul>`;
+  for (const [key, label] of GROUPES_SYNTHESE) {
+    const liste = state[key]; if (!liste.length) continue;
+    const ouvert = groupesChoisis[key] ?? liste.length <= GROUPE_COURT;
+    html += `<details class="groupe" data-groupe="${key}"${ouvert ? ' open' : ''}><summary><b>${label}</b> <span class="badge">${liste.length}</span></summary><ul class="items-list">${
+      liste.map((item, i) => {
+        const titre = titreElement(label, item, i);
+        return `<li><span><b>${esc(titre)}</b> — ${esc(descriptionElement(key, item))}</span>${boutonRetirer(key, i, titre)}</li>`;
+      }).join('')}</ul></details>`;
   }
-  box.innerHTML = html || '<li><span class="small">Aucun élément pour l’instant. Calculez un élément, puis « Ajouter à la synthèse ». Ou chargez le scénario démo R+4.</span></li>';
-  box.querySelectorAll('button[data-del]').forEach(btn => btn.addEventListener('click', () => {
-    const k = btn.dataset.del;
-    if (k === 'robot') state.robot = null;
-    else if (k === 'sismique') state.sismique = null;
-    else state[k].splice(+btn.dataset.idx, 1);
-    renderSynthesis();
-  }));
+  box.innerHTML = html || '<p class="small">Aucun élément pour l’instant. Calculez un élément, puis « Ajouter à la synthèse ». Ou chargez l’exemple R+4.</p>';
+}
+function retirerElement(key, i) {
+  const box = $('synthesis-items');
+  const unique = key === 'robot' || key === 'sismique';
+  const liste = state[key], item = unique ? liste : liste[i];
+  const titre = unique ? { robot: 'Modèle Robot', sismique: 'Vérification sismique' }[key]
+    : titreElement(GROUPES_SYNTHESE.find(([k]) => k === key)[1], item, i);
+  if (unique) state[key] = null; else liste.splice(i, 1);
+  renderSynthesis();
+  const viser = (n) => {   // l'élément voisin, sinon le premier contrôle de la liste, sinon la liste
+    const memes = box.querySelectorAll(`button[data-del="${key}"]`);
+    (memes[Math.min(n, memes.length - 1)] || box.querySelector('summary, button') || box).focus();
+  };
+  viser(i);
+  toast(`Retiré : ${titre}.`, () => {
+    if (unique) state[key] = state[key] || item;
+    else if (state[key] === liste) { liste.splice(i, 0, item); groupesChoisis[key] = true; }
+    renderSynthesis(); viser(i);
+  });
 }
 
 /* ============ MODULE: PROJET ROBOT (tout le modèle) ============ */
@@ -290,7 +449,12 @@ const CATEGORIE = { poutre: 'Poutre', longrine: 'Longrine', chainage: 'Chaînage
 const STATUTS = { verifie: 'Vérifié', a_revoir: 'À revoir', incomplet: 'Incomplet', erreur: 'Erreur' };
 function dim(a, b) { return a != null && b != null ? `${a} × ${b}` : null; }
 
+const envoyes = new WeakSet();   // éléments de la synthèse issus du calcul de tout le modèle
 const CH_PROJET = { fc28_mpa: 'rb-fc', fe_mpa: 'rb-fe', sigma_sol_bar: 'rb-sol' };
+function phraseBilan(s) {
+  const autres = s.incomplet + s.erreur;
+  return `${s.total} éléments calculés : ${s.verifie} vérifiés, ${s.a_revoir} à revoir${autres ? `, ${autres} incomplets` : ''}.`;
+}
 function tabProjet() {
   const vue = { modele: null, lot: null, famille: 'poteaux', aRevoir: false };
   const fissOpts = [['peu_prejudiciable', 'Peu préjudiciable'], ['prejudiciable', 'Préjudiciable'], ['tres_prejudiciable', 'Très préjudiciable']];
@@ -310,7 +474,7 @@ function tabProjet() {
       <button class="btn ghost small" id="rb-demo">Essayer avec l'exemple R+4</button>
       <input type="file" id="rb-xlsx-fichier" accept=".xlsx,.xlsm" hidden></div>
     <p class="small modele-xlsx">Sans Robot : <a href="/api/robot/modele-excel" download="Modele_Benayfacile.xlsx">téléchargez le modèle Excel</a>, remplissez-le, puis importez-le.</p>
-    <p class="small">Logiciels utiles (Robot, tableur, lecteur DXF) : <a href="#" data-aller="complements">voir les compléments</a>.</p>
+    <p class="small">Logiciels utiles (Robot, tableur, lecteur DXF) : <a href="#complements" data-aller="complements">voir les compléments</a>.</p>
     <div class="chemin-rtd" id="rb-chemin-zone" hidden>
       ${field('rb-chemin', "Chemin du fichier Robot (.rtd)", '', 'text', 'any', 'C:\\Projets\\Residence.rtd')}
       <button class="btn small" id="rb-chemin-ok">Ouvrir dans Robot</button>
@@ -327,6 +491,7 @@ function tabProjet() {
       <button class="btn ghost small" id="rb-xlsx" disabled>Exporter en Excel</button>
       <button class="btn ghost small" id="rb-dxf" disabled>Plans de ferraillage (DXF)</button>
     </div>
+    <div class="bilan-court" id="rb-bilan"></div>
     ${select('rb-regroup', "Détails de ferraillage dans le DXF", [['type', 'Un par type (dossier d’exécution, éléments identiques regroupés)'], ['element', 'Un par élément (chaque poteau, poutre, voile dessiné)']], 'type')}
     <div class="export" id="rb-xlsx-res"></div>
     <div class="export" id="rb-dxf-res"></div>
@@ -334,10 +499,20 @@ function tabProjet() {
 </div>
 <div class="card" id="rb-fond-carte" hidden><h2>Fondations</h2><div class="fondations" id="rb-fond"></div></div>
 <div class="card" id="rb-3d-carte" hidden><h2>Vue 3D du modèle</h2><div class="vue3d" id="rb-3d"></div></div>
-<div class="card"><h2>Résultats</h2><div class="result" id="rb-res">${vide('projet', 'Lisez le modèle, puis lancez le calcul : chaque élément est dimensionné et vérifié.')}</div></div></div>`,
+<div class="card"><h2 tabindex="-1">Résultats</h2><div class="result" id="rb-res">${vide('projet', 'Lisez le modèle, puis lancez le calcul : chaque élément est dimensionné et vérifié.')}</div></div></div>`,
     init() {
       /* demo : exemple R+4 ; chemin : .rtd à faire ouvrir par Robot ; sinon : projet déjà ouvert dans Robot. */
-      const lire = async (demo, chemin = null, fichier = null) => {
+      const LECTURE = ['rb-ouvrir', 'rb-xlsx-import', 'rb-lire', 'rb-demo', 'rb-chemin-ok'];
+      const lire = async (...source) => {   // une seule lecture à la fois, quel que soit le bouton
+        if (LECTURE.some(occupe)) return;
+        occuper(LECTURE, true);
+        try { await lireModele(...source); } finally { occuper(LECTURE, false); }
+      };
+      const pret = () => {
+        const o = vue.modele.ossature.resume;
+        return `${o.poteaux + o.poutres + o.semelles + o.voiles} éléments prêts. Lancez « Calculer tout le modèle ».`;
+      };
+      const lireModele = async (demo, chemin = null, fichier = null) => {
         const el = $('rb-modele');
         effacerErreurs($('tab-projet'));
         el.innerHTML = chemin
@@ -351,32 +526,39 @@ function tabProjet() {
             : await api('/api/robot/model' + (demo ? '?demo=true' : ''));
           if (r.mode === 'indisponible') {
             vue.modele = null; vue.lot = null;
-            $('rb-calc').disabled = true; $('rb-add').disabled = true; $('rb-xlsx').disabled = true; $('rb-dxf').disabled = true;
+            $('rb-calc').disabled = true; oublier('rb-res');
+            $('rb-fond-carte').hidden = true; $('rb-3d-carte').hidden = true;
+            $('rb-res').innerHTML = vide('projet', 'Lisez le modèle, puis lancez le calcul : chaque élément est dimensionné et vérifié.');
+            annoncer(...(r.notes || []).slice(0, 1));
             el.innerHTML = notes(r.notes) + `<p class="small">Pour découvrir Bénayfacile sans Robot, utilisez « Essayer avec l'exemple R+4 ».</p>`;
             return;
           }
-          if (!demo && r.nom && !state.project.projet) {   // projet sans titre : reprendre le nom du fichier Robot
-            state.project.projet = r.nom.replace(/\.rtd$/i, '');
-            const f = $('sy-projet'); if (f) f.value = state.project.projet;
-            renderCartouche();
-          }
-          if (demo) {   // l'exemple apporte sa propre identité de projet, clairement marquée
-            Object.assign(state.project, { projet: 'Exemple — immeuble R+4', client: 'Démonstration', site: 'Casablanca', indice: 'A' });
-            for (const k of ['projet', 'client', 'site', 'indice']) { const f = $('sy-' + k); if (f) f.value = state.project[k]; }
+          if (demo) {
+            identiteExemple('Casablanca');
             if (!$('rb-sol').value) $('rb-sol').value = 2;
-            renderCartouche();
+          } else {
+            quitterExemple();
+            // projet sans titre, ou titre repris du fichier précédent : reprendre le nom du fichier Robot
+            if (r.nom && (!state.project.projet || state.project.projet === vue.nomRepris)) {
+              vue.nomRepris = r.nom.replace(/\.rtd$/i, '');
+              definirProjet({ ...state.project, projet: vue.nomRepris });
+            }
           }
-          vue.modele = r; vue.lot = null;
+          vue.modele = r; vue.lot = null; oublier('rb-res');
+          $('rb-xlsx-res').innerHTML = ''; $('rb-dxf-res').innerHTML = '';
           state.robot = r; renderSynthesis();
           const o = r.ossature;
-          if (!o) { el.innerHTML = `<p class="warn">Le modèle ne contient pas d'ossature lisible.</p>` + notes(r.notes); return; }
+          if (!o) {
+            $('rb-calc').disabled = true;
+            el.innerHTML = `<p class="warn" role="alert">Le modèle ne contient pas d'ossature lisible.</p>` + notes(r.notes); return;
+          }
           const source = { robot: 'Robot (lecture COM)', excel: 'Classeur Excel' }[r.mode] || 'Exemple de démonstration R+4';
           el.innerHTML = kv([
             ['Source', source], ['Niveaux', o.niveaux.join(', ')],
             ['Poteaux', o.resume.poteaux, true], ['Poutres', o.resume.poutres, true],
             ['Semelles', o.resume.semelles, true], ['Voiles', o.resume.voiles, true],
           ]) + notes(o.remarques) + `<details><summary>Hypothèses ${{ robot: 'de la lecture', excel: "de l'import" }[r.mode] || 'de la simulation'}</summary>${notes(o.hypotheses)}</details>`;
-          $('rb-calc').disabled = false; $('rb-add').disabled = true;
+          $('rb-calc').disabled = false;
           if (window.Vue3D) {
             $('rb-3d-carte').hidden = false;
             vue.v3d = vue.v3d || window.Vue3D($('rb-3d'));
@@ -386,12 +568,12 @@ function tabProjet() {
             $('rb-fond-carte').hidden = false;
             vue.fond = vue.fond || window.Fondations($('rb-fond'), (quoi) => {
               if (quoi !== 'couches') vue.v3d?.charger(vue.modele.ossature);
-              if (vue.lot && !vue.perime) { vue.perime = true; toast('Fondations modifiées : relancez « Calculer tout le modèle ».'); }
+              if (perimer('rb-res')) toast('Fondations modifiées : relancez « Calculer tout le modèle ».');
             });
             vue.fond.charger(o);
           }
-          const total = o.resume.poteaux + o.resume.poutres + o.resume.semelles + o.resume.voiles;
-          $('rb-res').innerHTML = vide('projet', `${total} éléments prêts. Lancez « Calculer tout le modèle ».`);
+          $('rb-res').innerHTML = vide('projet', pret());
+          annoncer(pret());
         } catch (e) { afficherErreur(el, e, {}, 'Lecture du modèle impossible. '); }
       };
       $('rb-lire').addEventListener('click', () => lire(false));
@@ -418,26 +600,43 @@ function tabProjet() {
       $('rb-chemin-ok').addEventListener('click', ouvrirChemin);
       $('rb-chemin').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ouvrirChemin(); } });
 
-      $('rb-calc').addEventListener('click', async () => {
-        const o = vue.modele?.ossature; if (!o) return;
+      suivre('rb-res', ['rb-add', 'rb-xlsx', 'rb-dxf'], $('rb-fc').closest('.etape'), 'rb-bilan');
+      auClic('rb-calc', async () => {
+        const modele = vue.modele, o = modele?.ossature; if (!o) return;
         const resEl = $('rb-res'); spinner(resEl);
         try {
           exiger(CH_PROJET, ['sigma_sol_bar']);
           const payload = { poteaux: o.poteaux, poutres: o.poutres, semelles: o.semelles, voiles: o.voiles,
             dalles: vue.fond ? vue.fond.dallesFondation() : [],
             materiaux: { fc28_mpa: +$('rb-fc').value, fe_mpa: +$('rb-fe').value, sigma_sol_bar: +$('rb-sol').value, fissuration: $('rb-fis').value } };
-          vue.compte = false; vue.perime = false;
-          vue.lot = await api('/api/engine/lot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+          const lot = await api('/api/engine/lot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+          if (vue.modele !== modele) return;   // un autre modèle a été lu entre-temps
+          vue.lot = lot; vue.compte = false;
           vue.famille = FAMILLES.find(f => vue.lot[f.cle].some(l => l.statut !== 'verifie'))?.cle || 'poteaux';
           dessiner();
           vue.v3d?.etats(vue.lot);
-          $('rb-add').disabled = false; $('rb-xlsx').disabled = false; $('rb-dxf').disabled = false;
+          activerBoutons('rb-res', true);
           $('rb-xlsx-res').innerHTML = ''; $('rb-dxf-res').innerHTML = '';
-        } catch (e) { afficherErreur(resEl, e, CH_PROJET); }
+          $('rb-bilan').innerHTML = `<p><strong>${esc(phraseBilan(vue.lot.resume))}</strong> <a href="#projet" id="rb-voir">Voir les résultats</a></p>`;
+        } catch (e) {
+          if (vue.modele !== modele) return;
+          vue.lot = null;
+          resEl.innerHTML = vide('projet', pret());
+          afficherErreur($('rb-bilan'), e, CH_PROJET);   // à côté du bouton, là où se trouve l'utilisateur
+        } finally { conclure('rb-res'); }
+      });
+      $('rb-bilan').addEventListener('click', (e) => {
+        if (e.target.id !== 'rb-voir') return;
+        e.preventDefault();
+        const titre = $('rb-res').closest('.card').querySelector('h2');
+        titre.scrollIntoView({ block: 'start' }); titre.focus({ preventScroll: true });
       });
 
       $('rb-add').addEventListener('click', () => {
         if (!vue.lot) return;
+        const annuler = instantane();
+        // éléments calculés un par un que cet envoi remplace
+        const remplaces = FAMILLES.some(f => f.cle !== 'dalles' && state[f.synthese].some(x => !envoyes.has(x)));
         let n = 0;
         for (const f of FAMILLES) {
           const liste = (vue.lot[f.cle] || []).filter(l => l.resultat && (f.cle !== 'dalles' || l.resultat.resultats)).map(l => ({
@@ -449,16 +648,19 @@ function tabProjet() {
           }));
           // les dalles calculées une à une (écran « Dalles et balcons ») restent dans la synthèse
           state[f.synthese] = f.cle === 'dalles' ? (state.dalles || []).filter(d => d.role !== 'fondation').concat(liste) : liste;
+          liste.forEach(x => envoyes.add(x));
           n += liste.length;
         }
         state.lot = vue.lot;
         state.trame = { x: vue.modele?.ossature?.trame_x_m || [], y: vue.modele?.ossature?.trame_y_m || [] };
         state.dallesModele = vue.modele?.ossature?.dalles || [];
         renderSynthesis();
-        toast(`${n} éléments envoyés à la synthèse.`);
+        fermerAnnulation();   // les listes ont changé : une annulation plus ancienne n'a plus de sens
+        if (remplaces) toast(`${n} éléments envoyés à la synthèse. Ils remplacent les éléments calculés un par un.`, annuler);
+        else toast(`${n} éléments envoyés à la synthèse.`);
       });
 
-      $('rb-xlsx').addEventListener('click', async () => {
+      auClic('rb-xlsx', async () => {
         if (!vue.lot) return;
         const el = $('rb-xlsx-res'); el.innerHTML = '<span class="spinner"></span>Création du classeur…';
         try {
@@ -473,10 +675,11 @@ function tabProjet() {
             + (r.metre ? `<br>Béton ${nf(m.beton_total_m3, 2)} m³ · acier ${nf(m.acier_total_kg, 0)} kg · `
               + `ratio ${nf(m.ratio_kg_m3)} kg/m³ · ${nf(m.barres_total, 0)} barres de ${m.longueur_commerciale_m} m.` : '')
             + `<br><a class="btn small" href="${url}" download="${esc(r.fichier)}">Télécharger ${esc(r.fichier)}</a>`;
+          annoncer('Classeur Excel prêt.');
         } catch (e) { afficherErreur(el, e, {}, 'Export impossible. '); }
       });
 
-      $('rb-dxf').addEventListener('click', async () => {
+      auClic('rb-dxf', async () => {
         if (!vue.lot) return;
         const el = $('rb-dxf-res');
         try {
@@ -499,19 +702,22 @@ function tabProjet() {
         const lignes = lot[fam.cle].filter(l => !vue.aRevoir || l.statut !== 'verifie');
         const onglets = FAMILLES.filter(f => !f.facultative || lot[f.cle]?.length).map(f => {
           const pb = lot[f.cle].filter(l => l.statut !== 'verifie').length;
-          return `<button class="onglet ${f.cle === vue.famille ? 'actif' : ''}" data-famille="${f.cle}">${f.label} <span class="compte">${lot[f.cle].length}</span>${pb ? `<span class="alerte" title="${pb} à revoir">${pb}</span>` : ''}</button>`;
+          return `<button type="button" class="onglet ${f.cle === vue.famille ? 'actif' : ''}" aria-pressed="${f.cle === vue.famille}" data-famille="${f.cle}">${f.label} <span class="compte">${lot[f.cle].length}</span>${pb ? `<span class="alerte" title="${pb} à revoir">${pb}</span>` : ''}</button>`;
         }).join('');
         const tete = `<tr><th>Élément</th>${fam.cols.map(([t, , n]) => `<th class="${n ? 'num' : ''}">${t}</th>`).join('')}<th>État</th></tr>`;
         const corps = lignes.map(l => `<tr class="st-${l.statut}"><td translate="no"><b>${esc(l.nom)}</b></td>${fam.cols.map(([, f, n]) => `<td class="${n ? 'num' : ''}">${esc(f(l) ?? '—')}</td>`).join('')}
           <td><span class="etat ${l.statut}">${STATUTS[l.statut]}</span>${(l.problemes || []).map(pb => `<div class="probleme">${esc(pb)}${conseil(pb) ? `<span class="conseil">${esc(conseil(pb))}</span>` : ''}</div>`).join('')}</td></tr>`).join('');
+        const actif = $('rb-res').contains(document.activeElement) ? document.activeElement : null;
+        const garder = actif && (actif.id ? `#${actif.id}` : actif.dataset.famille && `[data-famille="${actif.dataset.famille}"]`);
         $('rb-res').innerHTML = `<div class="bilan">
             <div><span class="bilan-n">${s.total}</span> éléments</div>
             <div class="ok"><span class="bilan-n">${s.verifie}</span> vérifiés</div>
             <div class="${s.a_revoir ? 'ko' : ''}"><span class="bilan-n">${s.a_revoir}</span> à revoir</div>
             <div class="${s.incomplet + s.erreur ? 'ko' : ''}"><span class="bilan-n">${s.incomplet + s.erreur}</span> incomplets</div>
           </div>
-          <div class="onglets">${onglets}<label class="filtre"><input type="checkbox" id="rb-filtre" ${vue.aRevoir ? 'checked' : ''}> À revoir seulement</label></div>
-          ${lignes.length ? `<div class="table-defile"><table class="lot">${tete}${corps}</table></div>` : '<p class="small" style="padding:18px 0">Aucun élément à revoir dans cette famille.</p>'}`;
+          <div class="onglets" role="group" aria-label="Familles d'éléments">${onglets}<label class="filtre"><input type="checkbox" id="rb-filtre" ${vue.aRevoir ? 'checked' : ''}> À revoir seulement</label></div>
+          ${lignes.length ? `<div class="table-defile" tabindex="0" role="region" aria-label="${fam.label}"><table class="lot">${tete}${corps}</table></div>` : '<p class="small" style="padding:18px 0">Aucun élément à revoir dans cette famille.</p>'}`;
+        if (garder) $('rb-res').querySelector(garder)?.focus();
         if (!vue.compte) { compter($('rb-res')); vue.compte = true; }
       }
     }
@@ -534,7 +740,7 @@ ${field('p-enrobage', "Enrobage (mm)", 30)}
 </div>
 <div class="card"><h2>Résultat</h2><div class="result" id="p-res">${vide('poteau')}</div></div></div>`,
     init() {
-      $('p-calc').addEventListener('click', async () => {
+      auCalcul('p', async () => {
         const payload = { a_cm: +$('p-a').value, b_cm: +$('p-b').value, lf_m: +$('p-lf').value,
           nu_kn: +$('p-nu').value, mx_knm: +$('p-mx').value, my_knm: +$('p-my').value,
           fc28_mpa: +$('p-fc').value, fe_mpa: +$('p-fe').value, cover_mm: +$('p-enrobage').value };
@@ -590,7 +796,7 @@ ${field('s-amort', "Amortissement (%)", 5.0)}
 </div>
 <div class="card"><h2>Résultat</h2><div class="result" id="s-res">${vide('sismique', 'Chargez le modèle Robot ou saisissez les données, puis calculez la force sismique.')}</div></div></div>`,
     init() {
-      $('s-robot').addEventListener('click', async () => {
+      auClic('s-robot', async () => {
         const el = $('s-robot-res'); el.innerHTML = '<span class="spinner"></span> lecture du modèle…';
         try {
           const r = await api('/api/robot/model');
@@ -602,9 +808,11 @@ ${field('s-amort', "Amortissement (%)", 5.0)}
           ]) + `<p class="small">${esc((r.notes || []).join(' '))}</p>`;
           if (r.masses) { $('s-g').value = r.masses.G_kn; $('s-q').value = r.masses.Q_kn; }
           state.robot = r; renderSynthesis();
+          perimer('s-res');   // les niveaux du modèle entrent dans le calcul
+          annoncer('Modèle lu.');
         } catch (e) { afficherErreur(el, e, {}, 'Lecture du modèle impossible. '); }
       });
-      $('s-calc').addEventListener('click', async () => {
+      auCalcul('s', async () => {
         const payload = { hauteur_m: +$('s-h').value, longueur_contreventement_m: +$('s-l').value,
           g_kn: +$('s-g').value, q_kn: +$('s-q').value, usage: $('s-usage').value,
           zone_vitesse: +$('s-zv').value, rapport_za_zv: $('s-rapport').value, site: $('s-site').value,
@@ -646,7 +854,7 @@ ${field(`${p}-enrobage`, "Enrobage (mm)", 50)}
 </div>
 <div class="card"><h2>Résultat</h2><div class="result" id="${p}-res">${vide(filante ? 'semelle_filante' : 'semelle')}</div></div></div>`,
     init() {
-      $(`${p}-calc`).addEventListener('click', async () => {
+      auCalcul(p, async () => {
         const nuRaw = $(`${p}-nu`).value;
         const payload = { ns_kn: +$(`${p}-ns`).value, a_poteau_cm: +$(`${p}-a`).value, b_poteau_cm: +$(`${p}-b`).value,
           sigma_sol_bar: +$(`${p}-sig`).value, fc28_mpa: +$(`${p}-fc`).value, fe_mpa: 500, cover_mm: +$(`${p}-enrobage`).value };
@@ -688,7 +896,7 @@ ${select('pt-fis', "Fissuration", [['peu_prejudiciable', 'Peu préjudiciable (σ
 </div>
 <div class="card"><h2>Résultat</h2><div class="result" id="pt-res">${vide('poutre')}</div></div></div>`,
     init() {
-      $('pt-calc').addEventListener('click', async () => {
+      auCalcul('pt', async () => {
         const ms = $('pt-ms').value;
         const payload = { b_cm: +$('pt-b').value, h_cm: +$('pt-h').value, enrobage_mm: +$('pt-enrobage').value,
           fc28_mpa: +$('pt-fc').value, fe_mpa: +$('pt-fe').value, mu_knm: +$('pt-mu').value, vu_kn: +$('pt-vu').value,
@@ -727,7 +935,7 @@ ${row2(field('v-v', "V — effort tranchant ELU (kN)", '', 'number', 'any', 180)
 </div>
 <div class="card"><h2>Résultat</h2><div class="result" id="v-res">${vide('voile')}</div></div></div>`,
     init() {
-      $('v-calc').addEventListener('click', async () => {
+      auCalcul('v', async () => {
         const payload = { longueur_m: +$('v-l').value, ep_cm: +$('v-ep').value, fc28_mpa: +$('v-fc').value, fe_mpa: 500,
           n_kn: +$('v-n').value, m_knm: +$('v-m').value, v_kn: +$('v-v').value };
         const resEl = $('v-res'); spinner(resEl);
@@ -757,17 +965,18 @@ ${row2(field('sy-client', "Client", state.project.client, 'text', 'any', "Maîtr
 ${field('sy-objet', "Objet", state.project.objet, 'text', 'any', "Construction d'un immeuble R+3 à usage d'habitation")}
 ${row2(field('sy-architecte', "Architecte", state.project.architecte, 'text'), field('sy-controle', "Bureau de contrôle", state.project.controle, 'text'))}
 ${row2(field('sy-laboratoire', "Laboratoire (étude géotechnique)", state.project.laboratoire, 'text'), select('sy-phase', "Phase", [['Esquisse', 'Esquisse'], ['APS', 'APS'], ['APD', 'APD'], ['Autorisation de construire', 'Autorisation de construire'], ['DCE', 'DCE'], ['Exécution', 'Exécution']], state.project.phase))}
-${row2(field('sy-indice', "Indice", state.project.indice, 'text'), `<div class="field"><label>&nbsp;</label><button class="btn small ghost" id="sy-loaddemo">Charger l'exemple R+4</button></div>`)}
+${field('sy-indice', "Indice", state.project.indice, 'text')}
 <h2 class="sous">Éléments collectés</h2>
-<ul class="items-list" id="synthesis-items"></ul>
-<div class="actions-col">
+<div id="synthesis-items" tabindex="-1"></div>
+<div class="actions"><button class="btn small ghost" id="sy-loaddemo">Charger l'exemple R+4</button></div>
+</div>
+<div class="card"><h2>Livrables</h2><div class="actions-col">
   <button class="btn gold" id="sy-note">Générer la note de calcul</button>
   <button class="btn" id="sy-note-docx">Exporter la note en Word (.docx)</button>
-  <button class="btn" id="sy-note-save">Sauvegarder la note (serveur /output)</button>
+  <button class="btn" id="sy-note-save">Enregistrer la note (HTML)</button>
   <button class="btn" id="sy-dxf">Générer le dossier de plans DXF</button>
 </div>
-</div>
-<div class="card"><h2>Aperçu</h2><div class="result" id="sy-log">${vide('synthese', 'La note suit la présentation d’un bureau d’études : page de garde et intervenants, règlements, hypothèses, étude sismique, ferraillage par type avec un exemple de calcul détaillé, quantités, conclusion et réserves.')}</div></div></div>`,
+<div class="result" id="sy-log">${vide('synthese', 'La note suit la présentation d’un bureau d’études : page de garde et intervenants, règlements, hypothèses, étude sismique, ferraillage par type avec un exemple de calcul détaillé, quantités, conclusion et réserves.')}</div></div></div>`,
     init() {
       // synchroniser les champs projet
       $('sy-projet').addEventListener('input', e => { state.project.projet = e.target.value; renderCartouche(); });
@@ -776,20 +985,25 @@ ${row2(field('sy-indice', "Indice", state.project.indice, 'text'), `<div class="
       $('sy-indice').addEventListener('input', e => { state.project.indice = e.target.value; renderCartouche(); });
       for (const k of ['objet', 'architecte', 'controle', 'laboratoire']) $('sy-' + k).addEventListener('input', e => { state.project[k] = e.target.value; });
       $('sy-phase').addEventListener('change', e => { state.project.phase = e.target.value; });
-      $('sy-loaddemo').addEventListener('click', loadDemo);
+      auClic('sy-loaddemo', loadDemo);
+      const box = $('synthesis-items');
+      box.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-del]');
+        if (b) { retirerElement(b.dataset.del, +b.dataset.idx); return; }
+        const d = e.target.closest('summary')?.parentElement;
+        if (d) groupesChoisis[d.dataset.groupe] = !d.open;   // l'état bascule juste après ce clic
+      });
       renderSynthesis();
-      const log = (msg) => { $('sy-log').innerHTML = `<p class="note">${esc(msg)}</p>`; };
-      $('sy-note').addEventListener('click', async () => {
+      const log = (msg) => { $('sy-log').innerHTML = `<p class="note">${esc(msg)}</p>`; annoncer(msg); };
+      auClic('sy-note', async () => {
         log('Génération de la note de calcul…');
         try {
-          const payload = synthesisPayload();
-          const r = await fetch('/api/report/note', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-          const html = await r.text();
+          const html = await api('/api/report/note', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(synthesisPayload()) });
           ouvrirApercuNote(html);
           log('Note de calcul affichée. Bouton « Imprimer / PDF » pour l\'enregistrer en PDF.');
-        } catch (e) { log('Erreur : ' + e.message); }
+        } catch (e) { afficherErreur($('sy-log'), e, {}, 'Note de calcul impossible. '); }
       });
-      $('sy-note-docx').addEventListener('click', async () => {
+      auClic('sy-note-docx', async () => {
         const el = $('sy-log');
         el.innerHTML = '<span class="spinner"></span>Création du document Word…';
         try {
@@ -801,22 +1015,23 @@ ${row2(field('sy-indice', "Indice", state.project.indice, 'text'), `<div class="
             + (r.equations_natives ? '' : `<p class="warn">Microsoft Office n'a pas été trouvé sur ce poste : `
               + `${r.equations - r.equations_converties} équation(s) sont écrites en texte linéaire, pas en équations Word.</p>`)
             + `<a class="btn small" href="${url}" download="${esc(r.fichier)}">Télécharger ${esc(r.fichier)}</a>`;
+          annoncer('Note Word prête.');
         } catch (e) { afficherErreur(el, e, {}, 'Export Word impossible. '); }
       });
-      $('sy-note-save').addEventListener('click', async () => {
-        log('Sauvegarde…');
+      auClic('sy-note-save', async () => {
+        log('Enregistrement de la note…');
         try {
           const payload = synthesisPayload();
           const r = await api('/api/report/note/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           log(`Note sauvegardée : output/${r.fichier} (${r.octets} octets).`);
-        } catch (e) { log('Erreur : ' + e.message); }
+        } catch (e) { afficherErreur($('sy-log'), e, {}, 'Enregistrement impossible. '); }
       });
-      $('sy-dxf').addEventListener('click', async () => {
+      auClic('sy-dxf', async () => {
         const el = $('sy-log');
         if (!state.lot) {
-          el.innerHTML = '<p class="warn">Le dossier de plans se dessine à partir du modèle complet : il faut connaître '
+          el.innerHTML = '<p class="warn" role="alert">Le dossier de plans se dessine à partir du modèle complet : il faut connaître '
             + 'la position de chaque élément sur la trame et son niveau. Les éléments calculés un par un ne les ont pas.</p>'
-            + '<p>Ouvrez <a href="#" data-aller="projet">Projet Robot</a> (Robot ou classeur Excel), lancez le calcul, '
+            + '<p>Ouvrez <a href="#projet" data-aller="projet">Projet Robot</a> (Robot ou classeur Excel), lancez le calcul, '
             + 'puis « Envoyer à la synthèse » ou « Plans de ferraillage (DXF) ».</p>';
           return;
         }
@@ -829,8 +1044,8 @@ ${row2(field('sy-indice', "Indice", state.project.indice, 'text'), `<div class="
 
 /* ============ MODULE: DALLES ET BALCONS ============ */
 const CH_DALLE = { lx_m: 'd-lx', ly_m: 'd-ly', h_cm: 'd-h', g_sup_kn_m2: 'd-g', q_kn_m2: 'd-q', fc28_mpa: 'd-fc' };
-const CH_BALCON = { longueur_m: 'b-l', h_cm: 'b-h', g_sup_kn_m2: 'b-g', q_kn_m2: 'b-q', garde_corps_kn_m: 'b-p',
-  poussee_kn_m: 'b-hh', hauteur_main_courante_m: 'b-hg', fc28_mpa: 'b-fc' };
+const CH_BALCON = { longueur_m: 'ba-l', h_cm: 'ba-h', g_sup_kn_m2: 'ba-g', q_kn_m2: 'ba-q', garde_corps_kn_m: 'ba-p',
+  poussee_kn_m: 'ba-hh', hauteur_main_courante_m: 'ba-hg', fc28_mpa: 'ba-fc' };
 const FISSURATION_OPTIONS = [['peu_prejudiciable', 'Peu préjudiciable (intérieur)'], ['prejudiciable', 'Préjudiciable (extérieur)'],
   ['tres_prejudiciable', 'Très préjudiciable (milieu agressif)']];
 const nappe = (r) => r ? `${r.ferraillage?.choix || '—'} (${r.as_retenue_cm2_m} cm²/m${r.gouverne ? ', ' + r.gouverne : ''})` : '—';
@@ -849,19 +1064,19 @@ ${row2(select('d-cont', "Continuité du panneau", [['rive', 'Panneau de rive'], 
 </div>
 <div class="card"><h2>Résultat — dalle</h2><div class="result" id="d-res">${vide('dalle')}</div></div></div>
 <div class="grid"><div class="card"><h2>Balcon en porte-à-faux</h2>
-${row2(field('b-nom', "Repère", '', 'text', 'any', 'B1'), field('b-niveau', "Niveau", '', 'text', 'any', 'R+1'))}
-${row2(field('b-l', "l — porte-à-faux (m)", '', 'number', 'any', 1.5), field('b-h', "h — épaisseur à l'encastrement (cm)", '', 'number', 'any', 18))}
-${row2(field('b-g', "Revêtement, forme de pente, étanchéité (kN/m²)", '', 'number', 'any', 1.5), field('b-q', "Q — exploitation (kN/m²)", '', 'number', 'any', 3.5))}
-${row2(field('b-p', "Garde-corps ou acrotère en bout (kN/m)", '', 'number', 'any', 1.0), field('b-hh', "Poussée sur la main courante (kN/m)", '', 'number', 'any', 0.6))}
-${row2(field('b-hg', "Hauteur de la main courante (m)", 1.0), field('b-fc', "fc28 (MPa)", 25))}
-${select('b-fis', "Fissuration", FISSURATION_OPTIONS, 'prejudiciable')}
-<div class="actions"><button class="btn gold" id="b-calc">Calculer le balcon</button>
-<button class="btn ghost small" id="b-add" disabled>Ajouter à la synthèse</button></div>
+${row2(field('ba-nom', "Repère", '', 'text', 'any', 'B1'), field('ba-niveau', "Niveau", '', 'text', 'any', 'R+1'))}
+${row2(field('ba-l', "l — porte-à-faux (m)", '', 'number', 'any', 1.5), field('ba-h', "h — épaisseur à l'encastrement (cm)", '', 'number', 'any', 18))}
+${row2(field('ba-g', "Revêtement, forme de pente, étanchéité (kN/m²)", '', 'number', 'any', 1.5), field('ba-q', "Q — exploitation (kN/m²)", '', 'number', 'any', 3.5))}
+${row2(field('ba-p', "Garde-corps ou acrotère en bout (kN/m)", '', 'number', 'any', 1.0), field('ba-hh', "Poussée sur la main courante (kN/m)", '', 'number', 'any', 0.6))}
+${row2(field('ba-hg', "Hauteur de la main courante (m)", 1.0), field('ba-fc', "fc28 (MPa)", 25))}
+${select('ba-fis', "Fissuration", FISSURATION_OPTIONS, 'prejudiciable')}
+<div class="actions"><button class="btn gold" id="ba-calc">Calculer le balcon</button>
+<button class="btn ghost small" id="ba-add" disabled>Ajouter à la synthèse</button></div>
 </div>
-<div class="card"><h2>Résultat — balcon</h2><div class="result" id="b-res">${vide('dalle')}</div></div></div>`,
+<div class="card"><h2>Résultat — balcon</h2><div class="result" id="ba-res">${vide('dalle')}</div></div></div>`,
     init() {
       const num = (id, defaut = 0) => ($(id).value.trim() === '' ? defaut : +$(id).value);
-      $('d-calc').addEventListener('click', async () => {
+      auCalcul('d', async () => {
         const resEl = $('d-res'); spinner(resEl);
         try {
           exiger(CH_DALLE, ['lx_m', 'ly_m', 'h_cm', 'g_sup_kn_m2', 'q_kn_m2']);
@@ -880,13 +1095,13 @@ ${select('b-fis', "Fissuration", FISSURATION_OPTIONS, 'prejudiciable')}
           $('d-add').onclick = () => addToSynthesis('dalles', { ...r, nom: $('d-nom').value.trim() || undefined, niveau: $('d-niveau').value.trim() || undefined });
         } catch (e) { afficherErreur(resEl, e, CH_DALLE); }
       });
-      $('b-calc').addEventListener('click', async () => {
-        const resEl = $('b-res'); spinner(resEl);
+      auCalcul('ba', async () => {
+        const resEl = $('ba-res'); spinner(resEl);
         try {
           exiger(CH_BALCON, ['longueur_m', 'h_cm', 'g_sup_kn_m2', 'q_kn_m2']);
-          const payload = { longueur_m: num('b-l'), h_cm: num('b-h'), g_sup_kn_m2: num('b-g'), q_kn_m2: num('b-q'),
-            garde_corps_kn_m: num('b-p'), poussee_kn_m: num('b-hh'), hauteur_main_courante_m: num('b-hg', 1),
-            fissuration: $('b-fis').value, fc28_mpa: num('b-fc', 25), fe_mpa: 500 };
+          const payload = { longueur_m: num('ba-l'), h_cm: num('ba-h'), g_sup_kn_m2: num('ba-g'), q_kn_m2: num('ba-q'),
+            garde_corps_kn_m: num('ba-p'), poussee_kn_m: num('ba-hh'), hauteur_main_courante_m: num('ba-hg', 1),
+            fissuration: $('ba-fis').value, fc28_mpa: num('ba-fc', 25), fe_mpa: 500 };
           const r = await api('/api/engine/balcon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           resEl.innerHTML = VERDICTS.balcon(r) + kv([
             ['Mu / Ms à l’encastrement (kN·m/m)', `${r.mu_knm} / ${r.ms_knm}`, true], ['Vu (kN/m)', r.vu_kn],
@@ -895,8 +1110,8 @@ ${select('b-fis', "Fissuration", FISSURATION_OPTIONS, 'prejudiciable')}
             ['Chapeaux prolongés dans la dalle (m)', r.prolongement_chapeaux_m],
             ['τu (MPa)', `${r.cisaillement.tau_u_mpa} / lim ${r.cisaillement.tau_lim_mpa}`],
           ]) + warns(r.remarques) + notes(r.dispositions) + renderRaw(r);
-          $('b-add').disabled = false;
-          $('b-add').onclick = () => addToSynthesis('balcons', { ...r, nom: $('b-nom').value.trim() || undefined, niveau: $('b-niveau').value.trim() || undefined });
+          $('ba-add').disabled = false;
+          $('ba-add').onclick = () => addToSynthesis('balcons', { ...r, nom: $('ba-nom').value.trim() || undefined, niveau: $('ba-niveau').value.trim() || undefined });
         } catch (e) { afficherErreur(resEl, e, CH_BALCON); }
       });
     }
@@ -904,8 +1119,8 @@ ${select('b-fis', "Fissuration", FISSURATION_OPTIONS, 'prejudiciable')}
 }
 
 /* ============ MODULE: PLANCHERS À CORPS CREUX ============ */
-const CH_PLANCHER = { travees_m: 'p-trav', hourdis_cm: 'p-hourdis', dalle_compression_cm: 'p-h0', b0_cm: 'p-b0',
-  entraxe_cm: 'p-ent', g_plancher_kn_m2: 'p-gp', g_sup_kn_m2: 'p-g', q_kn_m2: 'p-q', fc28_mpa: 'p-fc' };
+const CH_PLANCHER = { travees_m: 'pl-trav', hourdis_cm: 'pl-hourdis', dalle_compression_cm: 'pl-h0', b0_cm: 'pl-b0',
+  entraxe_cm: 'pl-ent', g_plancher_kn_m2: 'pl-gp', g_sup_kn_m2: 'pl-g', q_kn_m2: 'pl-q', fc28_mpa: 'pl-fc' };
 function lirePortees(txt) {
   return txt.split(/[;\s]+/).map(x => x.replace(',', '.')).filter(Boolean).map(Number);
 }
@@ -913,26 +1128,26 @@ function tabPlancher() {
   return {
     html: `<h1 class="module-title">Planchers à corps creux <small>hourdis, poutrelles en T et dalle de compression (BAEL B.6.2 : méthode forfaitaire ou de Caquot ; B.6.8,42 : treillis et flèche)</small></h1>
 <div class="grid"><div class="card"><h2>Plancher</h2>
-${row2(field('p-nom', "Repère", '', 'text', 'any', 'PL1'), field('p-niveau', "Niveau", '', 'text', 'any', 'R+1 à R+3'))}
-${field('p-trav', "Portées des poutrelles, de gauche à droite (m)", '', 'text', 'any', '4,00 ; 4,00 ; 3,60')}
-${row2(field('p-hourdis', "Hauteur du hourdis (cm)", '', 'number', 'any', 16), field('p-h0', "Dalle de compression h0 (cm)", '', 'number', 'any', 4))}
-${row2(field('p-b0', "Largeur de la nervure b0 (cm)", '', 'number', 'any', 12), field('p-ent', "Entraxe des poutrelles (cm)", '', 'number', 'any', 60))}
-${row2(field('p-gp', "Poids propre du plancher (kN/m²)", '', 'number', 'any', 2.8), field('p-g', "Revêtement, enduit, cloisons (kN/m²)", '', 'number', 'any', 2.2))}
-${row2(field('p-q', "Q — exploitation (kN/m²)", '', 'number', 'any', 1.5), field('p-fc', "fc28 (MPa)", 25))}
-${select('p-type', "Poutrelles", [['coulee_en_place', 'Coulées en place'], ['prefabriquee', 'Préfabriquées (reprise de bétonnage)']], 'coulee_en_place')}
-<div class="actions"><button class="btn gold" id="p-calc">Calculer le plancher</button>
-<button class="btn ghost small" id="p-add" disabled>Ajouter à la synthèse</button></div>
+${row2(field('pl-nom', "Repère", '', 'text', 'any', 'PL1'), field('pl-niveau', "Niveau", '', 'text', 'any', 'R+1 à R+3'))}
+${field('pl-trav', "Portées des poutrelles, de gauche à droite (m)", '', 'text', 'any', '4,00 ; 4,00 ; 3,60')}
+${row2(field('pl-hourdis', "Hauteur du hourdis (cm)", '', 'number', 'any', 16), field('pl-h0', "Dalle de compression h0 (cm)", '', 'number', 'any', 4))}
+${row2(field('pl-b0', "Largeur de la nervure b0 (cm)", '', 'number', 'any', 12), field('pl-ent', "Entraxe des poutrelles (cm)", '', 'number', 'any', 60))}
+${row2(field('pl-gp', "Poids propre du plancher (kN/m²)", '', 'number', 'any', 2.8), field('pl-g', "Revêtement, enduit, cloisons (kN/m²)", '', 'number', 'any', 2.2))}
+${row2(field('pl-q', "Q — exploitation (kN/m²)", '', 'number', 'any', 1.5), field('pl-fc', "fc28 (MPa)", 25))}
+${select('pl-type', "Poutrelles", [['coulee_en_place', 'Coulées en place'], ['prefabriquee', 'Préfabriquées (reprise de bétonnage)']], 'coulee_en_place')}
+<div class="actions"><button class="btn gold" id="pl-calc">Calculer le plancher</button>
+<button class="btn ghost small" id="pl-add" disabled>Ajouter à la synthèse</button></div>
 </div>
-<div class="card"><h2>Résultat — plancher</h2><div class="result" id="p-res">${vide('plancher')}</div></div></div>`,
+<div class="card"><h2>Résultat — plancher</h2><div class="result" id="pl-res">${vide('plancher')}</div></div></div>`,
     init() {
       const num = (id, defaut = 0) => ($(id).value.trim() === '' ? defaut : +$(id).value);
-      $('p-calc').addEventListener('click', async () => {
-        const resEl = $('p-res'); spinner(resEl);
+      auCalcul('pl', async () => {
+        const resEl = $('pl-res'); spinner(resEl);
         try {
           exiger(CH_PLANCHER, ['travees_m', 'hourdis_cm', 'dalle_compression_cm', 'b0_cm', 'entraxe_cm', 'g_plancher_kn_m2', 'g_sup_kn_m2', 'q_kn_m2']);
-          const payload = { travees_m: lirePortees($('p-trav').value), hourdis_cm: num('p-hourdis'), dalle_compression_cm: num('p-h0'),
-            b0_cm: num('p-b0'), entraxe_cm: num('p-ent'), g_plancher_kn_m2: num('p-gp'), g_sup_kn_m2: num('p-g'), q_kn_m2: num('p-q'),
-            fc28_mpa: num('p-fc', 25), fe_mpa: 500, poutrelle: $('p-type').value };
+          const payload = { travees_m: lirePortees($('pl-trav').value), hourdis_cm: num('pl-hourdis'), dalle_compression_cm: num('pl-h0'),
+            b0_cm: num('pl-b0'), entraxe_cm: num('pl-ent'), g_plancher_kn_m2: num('pl-gp'), g_sup_kn_m2: num('pl-g'), q_kn_m2: num('pl-q'),
+            fc28_mpa: num('pl-fc', 25), fe_mpa: 500, poutrelle: $('pl-type').value };
           const r = await api('/api/engine/plancher', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           const lignes = r.travees.map((t, i) => `<tr><td>${i + 1}</td><td>${fmt(t.portee_m, 2)}</td><td>${fmt(t.mt_knm, 2)}</td><td>${esc(t.ferraillage.choix)}</td>
             <td>${esc(t.etriers.choix)}</td><td>${t.fleche.dispense ? 'dispensée' : `${fmt(t.fleche.calcul.delta_ft_mm, 1)} / ${fmt(t.fleche.calcul.f_adm_mm, 1)} mm`}</td></tr>`).join('');
@@ -942,11 +1157,11 @@ ${select('p-type', "Poutrelles", [['coulee_en_place', 'Coulées en place'], ['pr
             ['Méthode des moments', r.methode, true],
             ['pu / ps par poutrelle (kN/m)', `${r.charges.pu_kn_m} / ${r.charges.ps_kn_m}`],
             ['Dalle de compression', r.dalle_compression.choix],
-          ]) + `<table><thead><tr><th>Travée</th><th>l (m)</th><th>Mt (kN·m)</th><th>Aciers bas</th><th>Étriers</th><th>Flèche Δft / adm.</th></tr></thead><tbody>${lignes}</tbody></table>
-<table><thead><tr><th>Appui</th><th>Ma (kN·m)</th><th>Chapeaux</th><th>Longueur (m)</th></tr></thead><tbody>${app}</tbody></table>`
+          ]) + `<div class="table-defile" tabindex="0" role="region" aria-label="Travées"><table><thead><tr><th>Travée</th><th>l (m)</th><th>Mt (kN·m)</th><th>Aciers bas</th><th>Étriers</th><th>Flèche Δft / adm.</th></tr></thead><tbody>${lignes}</tbody></table></div>
+<div class="table-defile" tabindex="0" role="region" aria-label="Appuis"><table><thead><tr><th>Appui</th><th>Ma (kN·m)</th><th>Chapeaux</th><th>Longueur (m)</th></tr></thead><tbody>${app}</tbody></table></div>`
             + warns(r.remarques) + notes(r.observations) + notes(r.hypotheses) + renderRaw(r);
-          $('p-add').disabled = false;
-          $('p-add').onclick = () => addToSynthesis('planchers', { ...r, nom: $('p-nom').value.trim() || undefined, niveau: $('p-niveau').value.trim() || undefined });
+          $('pl-add').disabled = false;
+          $('pl-add').onclick = () => addToSynthesis('planchers', { ...r, nom: $('pl-nom').value.trim() || undefined, niveau: $('pl-niveau').value.trim() || undefined });
         } catch (e) { afficherErreur(resEl, e, CH_PLANCHER); }
       });
     }
@@ -970,7 +1185,7 @@ ${row2(field('b-patente', "Patente", b.patente || '', 'text'), field('b-if', "IF
 </div>
 <div class="card"><h2>Aperçu</h2><div class="result" id="b-res">${vide('bureau', 'Modifiez les valeurs puis enregistrez.')}</div></div></div>`,
     init() {
-      $('b-save').addEventListener('click', async () => {
+      auClic('b-save', async () => {
         const payload = { nom: $('b-nom').value, adresse: $('b-adresse').value, telephone: $('b-tel').value,
           email: $('b-email').value, ingenieur: $('b-ing').value, rc: $('b-rc').value, ice: $('b-ice').value,
           patente: $('b-patente').value, if_: $('b-if').value };
@@ -979,6 +1194,7 @@ ${row2(field('b-patente', "Patente", b.patente || '', 'text'), field('b-if', "IF
           await api('/api/bureau', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           state.bureau = { ...state.bureau, ...payload };
           resEl.innerHTML = '<p class="ok">Données enregistrées. Elles apparaîtront dans la prochaine note de calcul et le prochain plan DXF.</p>';
+          annoncer('Données enregistrées.');
         } catch (e) { afficherErreur(resEl, e, {}, 'Enregistrement impossible. '); }
       });
     }
@@ -1026,23 +1242,26 @@ function tabComplements() {
 
 /* ---------- démo ---------- */
 async function loadDemo() {
-  const resEl = $('sy-log'); resEl.innerHTML = '<span class="spinner"></span> chargement du scénario démo…';
+  const resEl = $('sy-log'); spinner(resEl);
   try {
+    // tout est calculé avant de toucher à la synthèse : un échec ne détruit rien
+    const calculer = (url, corps) => api('/api/engine/' + url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) });
     const demo = await api('/api/demo');
-    state.project = { projet: 'Exemple — immeuble R+4', client: 'Démonstration', site: demo.site, indice: 'A' };
-    const robot = await api('/api/robot/model?demo=true');
-    state.robot = robot;
-    const sisPayload = { ...demo.sismique };
-    const rSism = await api('/api/engine/sismique', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sisPayload) });
-    state.sismique = { ...rSism, donnees: sisPayload };
-    state.poteaux = []; state.poutres = []; state.semelles_isolees = []; state.semelles_filantes = []; state.voiles = [];
-    for (const p of demo.poteaux) state.poteaux.push(await api('/api/engine/poteau', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) }));
-    for (const p of demo.poutres) state.poutres.push(await api('/api/engine/poutre', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) }));
-    for (const p of demo.semelles_isolees) state.semelles_isolees.push(await api('/api/engine/semelle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) }));
-    for (const p of demo.voiles) state.voiles.push(await api('/api/engine/voile', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) }));
-    renderSynthesis(); renderCartouche();
-    for (const k of ['projet', 'client', 'site', 'indice']) { const f = $('sy-' + k); if (f) f.value = state.project[k]; }
-    resEl.innerHTML = '<p class="ok">Scénario démo chargé : Robot (simulation) + sismique + 1 poteau + 1 poutre + 1 semelle + 1 voile. Générez la note ; le dossier de plans DXF se fait depuis Projet Robot.</p>';
+    const donnees = { ...demo.sismique };
+    const [robot, sismique, poteaux, poutres, semelles, voiles] = await Promise.all([
+      api('/api/robot/model?demo=true'), calculer('sismique', donnees),
+      Promise.all(demo.poteaux.map(p => calculer('poteau', p))), Promise.all(demo.poutres.map(p => calculer('poutre', p))),
+      Promise.all(demo.semelles_isolees.map(p => calculer('semelle', p))), Promise.all(demo.voiles.map(p => calculer('voile', p))),
+    ]);
+    const annuler = elementsPresents() ? instantane() : null;
+    identiteExemple(demo.site);
+    Object.assign(state, { robot, sismique: { ...sismique, donnees }, poteaux, poutres, semelles_isolees: semelles, voiles,
+      semelles_filantes: [], dalles: [], balcons: [], planchers: [], lot: undefined, trame: undefined, dallesModele: undefined });
+    renderSynthesis();
+    fermerAnnulation();
+    if (annuler) toast("L'exemple remplace les éléments de la synthèse.", annuler);
+    annoncer('Exemple chargé.');
+    resEl.innerHTML = '<p class="ok">Exemple chargé : modèle Robot (simulation), sismique, 1 poteau, 1 poutre, 1 semelle et 1 voile. Générez la note ; le dossier de plans DXF se fait depuis Projet Robot.</p>';
   } catch (e) { afficherErreur(resEl, e, {}, 'Chargement de la démo impossible. '); }
 }
 
@@ -1101,6 +1320,11 @@ function brancherReglages() {
 }
 brancherReglages();
 
+/* Une étape perdue par erreur (fermeture, rechargement) doit être confirmée. */
+const travailEnCours = () => elementsPresents() || (!!state.robot && !miseDeCote);
+window.addEventListener('beforeunload', (e) => { if (travailEnCours()) { e.preventDefault(); e.returnValue = ''; } });
+const ECRAN_ETROIT = window.matchMedia('(max-width: 760px)');
+
 async function boot() {
   try { state.bureau = await api('/api/bureau'); } catch { state.bureau = {}; }
   const nav = $('tabs'), main = $('main');
@@ -1114,7 +1338,7 @@ async function boot() {
     }
     const b = document.createElement('button');
     b.innerHTML = `${glyphe(m.id)}<span>${esc(m.label)}</span>`; b.dataset.tab = m.id;
-    b.addEventListener('click', () => activate(m.id));
+    b.addEventListener('click', () => { activate(m.id); if (ECRAN_ETROIT.matches) allerAuTitre(m.id); });
     nav.appendChild(b);
     const section = document.createElement('section');
     section.className = 'tab'; section.id = 'tab-' + m.id;
@@ -1126,9 +1350,14 @@ async function boot() {
     built.init();
   }
   renderCartouche();
-  // les zones de résultat annoncent leur contenu aux lecteurs d'écran
-  main.querySelectorAll('.result').forEach(r => r.setAttribute('aria-live', 'polite'));
-  function activate(id) {
+  main.querySelectorAll('h1').forEach(h => { h.tabIndex = -1; });
+  let courant = null;
+  const titrer = () => { const { label } = MODULES.find(m => m.id === courant); document.title = `${langueCourante === 'en' ? traduire(label) : label} — Bénayfacile`; };
+  const moduleDeLAdresse = () => MODULES.find(m => '#' + m.id === location.hash)?.id;
+  /* L'adresse suit le module : bouton « Précédent », rechargement et favoris fonctionnent. */
+  function activate(id, historique = true) {
+    if (historique && courant && id !== courant) history.pushState(null, '', '#' + id);
+    courant = id; titrer();
     nav.querySelectorAll('button').forEach(b => {
       const actif = b.dataset.tab === id;
       b.classList.toggle('active', actif);
@@ -1138,12 +1367,25 @@ async function boot() {
     main.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + id));
     document.dispatchEvent(new CustomEvent('module', { detail: id }));
   }
+  /* Écran étroit (le menu est au-dessus du module) et liens internes : amener au titre du module. */
+  function allerAuTitre(id) {
+    const h = $('tab-' + id).querySelector('h1');
+    if (ECRAN_ETROIT.matches) main.scrollIntoView({ block: 'start' });
+    h.focus({ preventScroll: true });
+  }
   // liens internes « data-aller » : passer à un autre module
   main.addEventListener('click', (e) => {
     const lien = e.target.closest('[data-aller]'); if (!lien) return;
-    e.preventDefault(); activate(lien.dataset.aller);
+    e.preventDefault(); activate(lien.dataset.aller); allerAuTitre(lien.dataset.aller);
   });
-  activate('projet');
+  document.querySelector('.aller-contenu').addEventListener('click', (e) => { e.preventDefault(); main.focus(); });
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  window.addEventListener('popstate', () => {
+    if (location.hash && !moduleDeLAdresse()) return;   // ancre inconnue : rester sur le module
+    activate(moduleDeLAdresse() || 'projet', false);
+  });
+  document.addEventListener('prefs', titrer);
+  activate(moduleDeLAdresse() || 'projet', false);
   // Entrée dans un champ : lance l'action principale de l'onglet ; Alt+1…9 : changer de module
   main.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || !e.target.matches('input[type="number"], input[type="text"]')) return;
@@ -1162,22 +1404,24 @@ boot();
 
 // Aperçu intégré de la note de calcul : fonctionne dans la fenêtre de l'application
 // (WebView2) comme dans un navigateur, sans ouvrir de nouvel onglet ni de fenêtre.
+// Vrai dialogue modal : le focus y reste, Échap le ferme, le focus revient au bouton d'origine.
 function ouvrirApercuNote(html) {
-  let ov = document.getElementById('apercu-note');
+  let ov = $('apercu-note');
   if (!ov) {
-    ov = document.createElement('div');
-    ov.id = 'apercu-note';
-    ov.innerHTML = `<div class="apercu-barre"><strong>Note de calcul</strong>
+    ov = document.createElement('dialog');
+    ov.id = 'apercu-note'; ov.setAttribute('aria-labelledby', 'apercu-titre');
+    ov.innerHTML = `<div class="apercu-barre"><h2 id="apercu-titre">Note de calcul</h2>
       <span><button class="btn gold small" id="apercu-imprimer">Imprimer / PDF</button>
       <button class="btn ghost small" id="apercu-fermer">Fermer</button></span></div>
       <iframe id="apercu-cadre" title="Note de calcul"></iframe>`;
     document.body.appendChild(ov);
-    document.getElementById('apercu-fermer').addEventListener('click', () => { ov.style.display = 'none'; });
-    document.getElementById('apercu-imprimer').addEventListener('click', () => {
-      const f = document.getElementById('apercu-cadre'); f.contentWindow.focus(); f.contentWindow.print();
-    });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') ov.style.display = 'none'; });
+    const cadre = $('apercu-cadre');
+    $('apercu-fermer').addEventListener('click', () => ov.close());
+    $('apercu-imprimer').addEventListener('click', () => { cadre.contentWindow.focus(); cadre.contentWindow.print(); });
+    // la note est un document à part : Échap y est capté séparément
+    cadre.addEventListener('load', () => cadre.contentDocument.addEventListener('keydown', (e) => { if (e.key === 'Escape') ov.close(); }));
+    ov.addEventListener('close', () => $('sy-note').focus());
   }
-  document.getElementById('apercu-cadre').srcdoc = html;
-  ov.style.display = 'flex';
+  $('apercu-cadre').srcdoc = html;
+  if (!ov.open) ov.showModal();
 }

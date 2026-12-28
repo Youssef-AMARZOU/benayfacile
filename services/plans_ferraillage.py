@@ -1,6 +1,7 @@
 """Plans de ferraillage DXF de tout le modèle, à partir du calcul en lot.
 
 Un seul fichier DXF, plusieurs feuilles A1 côte à côte dans l'espace objet :
+  0. Page de garde : projet, hypothèses, indices et liste des plans : voir plans_garde.py
   1. Plan de fondation (implantation des semelles sur la trame, 1:100)
   1 bis. Plans de coffrage : une planche par niveau (niveaux identiques regroupés),
      poteaux et voiles coupés, poutres en tireté, panneaux de dalle et balcons
@@ -9,6 +10,7 @@ Un seul fichier DXF, plusieurs feuilles A1 côte à côte dans l'espace objet :
   4. Poutres : élévation (1:50) + coupe (1:20) par type
   5. Voiles : élévation par type (1:50)
   6. Nomenclature des aciers (repère, Ø, nombre, longueurs, poids)
+  7. Tableau des poteaux (1:20) et élévation des files (1:50 ou 1:100) : voir plans_poteaux.py
 
 Les éléments identiques sont regroupés en types (P1, P2… / Pt1… / S1… / V1…),
 comme sur un dossier d'exécution. Seuls les éléments « vérifiés » sont
@@ -314,17 +316,19 @@ BL = TextEntityAlignment.BOTTOM_LEFT
 class Planche:
     """Une feuille A1 : cadre, titre, cartouche, et placement des vues en cellules."""
 
-    def __init__(self, dessin: "Dessin", titre: str, sous_titre: str, cellule: Tuple[float, float]):
+    def __init__(self, dessin: "Dessin", titre: str, sous_titre: str, cellule: Tuple[float, float],
+                 num: Optional[int] = None, x0: float = 0.0):
+        """`num` donné (0) : page de garde placée en x0, hors de la suite des planches numérotées."""
         self.d = dessin
-        self.num = len(dessin.planches) + 1
-        self.x0 = (self.num - 1) * (A1[0] + ESPACE_FEUILLES)
+        self.num = len(dessin.planches) + 1 if num is None else num
+        self.x0 = (self.num - 1) * (A1[0] + ESPACE_FEUILLES) if num is None else x0
         self.y0 = 0.0
         self.titre, self.sous_titre = titre, sous_titre
         self.cw, self.ch = cellule
         self.cx = self.x0 + MARGE + 10
         self.cy = self.y0 + A1[1] - MARGE - 30          # haut de la zone utile
         self.bas = self.y0 + MARGE + CART_H + 8
-        dessin.planches.append(self)
+        (dessin.planches if num is None else dessin.gardes).append(self)
         self._cadre()
 
     def _cadre(self):
@@ -382,6 +386,7 @@ class Dessin:
         self.doc.styles.new("BNAY", dxfattribs={"font": "arial.ttf"})
         self.projet, self.bureau = projet, bureau
         self.planches: List[Planche] = []
+        self.gardes: List[Planche] = []                   # page de garde et ses suites (planche 00)
         self.date = datetime.date.today().strftime("%d/%m/%Y")
 
     # primitives (coordonnées feuille, mm)
@@ -439,19 +444,19 @@ class Dessin:
             t.set_placement((x - 1.2, (y1 + y2) / 2), align=TextEntityAlignment.BOTTOM_CENTER)
 
     def tableau(self, x, y, entetes: Sequence[str], largeurs: Sequence[float], lignes: Sequence[Sequence],
-                h_ligne=5.0, calque="NOMENCLATURE") -> float:
+                h_ligne=5.0, calque="NOMENCLATURE", taille=2.0) -> float:
         """Tableau à traits ; renvoie l'ordonnée sous le tableau."""
         W = sum(largeurs)
         self.rect(x, y - h_ligne, W, h_ligne, calque, 35)
         xc = x
         for t, w in zip(entetes, largeurs):
-            self.texte(t, xc + 1.2, y - h_ligne / 2, 2.2, ML, calque)
+            self.texte(t, xc + 1.2, y - h_ligne / 2, taille + 0.2, ML, calque)
             xc += w
         yc = y - h_ligne
         for ligne in lignes:
             xc = x
             for v, w in zip(ligne, largeurs):
-                self.texte("" if v is None else v, xc + 1.2, yc - h_ligne / 2, 2.0, ML, calque)
+                self.texte("" if v is None else v, xc + 1.2, yc - h_ligne / 2, taille, ML, calque)
                 xc += w
             yc -= h_ligne
             self.ligne((x, yc), (x + W, yc), calque, 13)
@@ -461,6 +466,12 @@ class Dessin:
             xc += w
         return yc
 
+    def _ajuste(self, texte, x, y, h, largeur=CART_L - 6):
+        """Texte saisi par l'utilisateur, réduit (jusqu'à 1,8 mm) puis abrégé pour rester dans le cartouche."""
+        h = min(h, max(1.8, largeur / (0.75 * max(len(texte), 1))))
+        n = int(largeur / (0.75 * h) + 1e-6)
+        self.texte(texte if len(texte) <= n else texte[:n - 1] + "…", x, y, h)
+
     def cartouche(self, x, y, titre_feuille, num):
         B, p = self.bureau or {}, self.projet
         self.rect(x, y, CART_L, CART_H, "CARTOUCHE", 50)
@@ -469,8 +480,8 @@ class Dessin:
         self.ligne((x + 140, y), (x + 140, y + 30), "CARTOUCHE", 25)
         self.texte(B.get("nom") or "Bureau d'études", x + 3, y + 51, 3.6)
         self.texte(f"{B.get('adresse', '')}  {B.get('telephone', '')}".strip() or " ", x + 3, y + 46.5, 2.0)
-        self.texte(p.get("projet") or "Projet", x + 3, y + 37.5, 3.6)
-        self.texte(f"{p.get('client') or ''}   {p.get('site') or ''}".strip() or " ", x + 3, y + 32.5, 2.2)
+        self._ajuste(p.get("projet") or "Projet", x + 3, y + 37.5, 3.6)
+        self._ajuste(f"{p.get('client') or ''}   {p.get('site') or ''}".strip() or " ", x + 3, y + 32.5, 2.2)
         self.texte(titre_feuille, x + 3, y + 21, 3.0)
         self.texte(f"Ingénieur : {B.get('ingenieur') or '—'}", x + 3, y + 16, 2.0)
         self.texte(f"Date : {self.date}    BAEL 91 rév. 99 / RPS 2011", x + 3, y + 5.5, 2.0)
@@ -528,22 +539,36 @@ def _repartir(n: int, a: float, b: float) -> List[Tuple[float, float]]:
 
 # ── vues par famille (échelle : mm feuille par m réel) ──
 
+def alerte_diametre(d_mm: int) -> Optional[str]:
+    """Mention portée sur les plans quand les barres longitudinales d'un poteau sont trop fines."""
+    return f"%%c{d_mm} < 12 mm : non conforme RPS 2011 (%%cl ≥ 12 mm) — à reprendre" if d_mm < 12 else None
+
+
+def coupe_poteau(D: Dessin, ox, oy, t: dict, mat: dict, k: float):
+    """Coupe d'un poteau vérifié (coin bas-gauche ox, oy ; k mm de feuille par mètre) : béton, cadre, barres."""
+    e, r = t["rep"]["entree"], t["rep"]["resultat"]
+    a, b = e["a_cm"] / 100 * k, e["b_cm"] / 100 * k
+    c = mat.get("enrobage_poteau_mm", 30) / 1000 * k
+    n, d = _barres(r["ferraillage"])
+    cr = k / 100                                         # crochet à l'échelle
+    D.rect(ox, oy, a, b, "COFFRAGE", 50)
+    D.rect(ox + c, oy + c, a - 2 * c, b - 2 * c, "CADRES", 35)
+    D.ligne((ox + c, oy + b - c), (ox + c + 5 * cr, oy + b - c - 5 * cr), "CADRES", 35)        # crochet 135°
+    D.ligne((ox + c, oy + b - c), (ox + c + 5 * cr, oy + b - c - 1.5 * cr), "CADRES", 35)
+    rb = max(d / 1000 * k / 2, 0.6)
+    ib = c + t["cadres"]["diametre_mm"] / 1000 * k + rb
+    for (px, py) in _repartir(n, a - 2 * ib, b - 2 * ib):
+        D.barre(ox + ib + px, oy + ib + py, rb)
+
+
 def vue_poteau(D: Dessin, x, y, t: dict, mat: dict):
     e, r = t["rep"]["entree"], t["rep"]["resultat"]
     k = 100.0                                            # 1:10
     a, b = e["a_cm"] / 100 * k, e["b_cm"] / 100 * k
-    c = mat.get("enrobage_poteau_mm", 30) / 1000 * k
     n, d = _barres(r["ferraillage"])
     cad = t["cadres"]
     ox, oy = x + 18, y - 22 - b
-    D.rect(ox, oy, a, b, "COFFRAGE", 50)
-    D.rect(ox + c, oy + c, a - 2 * c, b - 2 * c, "CADRES", 35)
-    D.ligne((ox + c, oy + b - c), (ox + c + 5, oy + b - c - 5), "CADRES", 35)        # crochet 135°
-    D.ligne((ox + c, oy + b - c), (ox + c + 5, oy + b - c - 1.5), "CADRES", 35)
-    rb = max(d / 1000 * k / 2, 0.6)
-    ib = c + cad["diametre_mm"] / 1000 * k + rb
-    for (px, py) in _repartir(n, a - 2 * ib, b - 2 * ib):
-        D.barre(ox + ib + px, oy + ib + py, rb)
+    coupe_poteau(D, ox, oy, t, mat, k)
     D.cote((ox, oy), (ox + a, oy), f"{e['a_cm']:g}")
     D.cote((ox, oy), (ox, oy + b), f"{e['b_cm']:g}")
     D.texte(f"{t['code']}  —  {e['a_cm']:g} × {e['b_cm']:g}", x + 4, y - 8, 4.0)
@@ -553,8 +578,8 @@ def vue_poteau(D: Dessin, x, y, t: dict, mat: dict):
     D.texte(f"e = {cad['st_critique_m'] * 100:.0f} cm sur {cad['lc_m'] * 100:.0f} cm", tx, oy + b - 14, 2.2, BL, "CADRES")
     D.texte(f"en tête et pied, {cad['st_courant_m'] * 100:.0f} cm ailleurs", tx, oy + b - 18, 2.2, BL, "CADRES")
     D.texte(f"{cad['nombre']} cadres / niveau", tx, oy + b - 23, 2.2, BL, "CADRES")
-    if d < 12:
-        D.texte(f"%%c{d} < 12 mm : non conforme RPS 2011 (%%cl ≥ 12 mm) — à reprendre", x + 4, y - 14, 2.4, BL, "ACIER_LONG")
+    if alerte_diametre(d):
+        D.texte(alerte_diametre(d), x + 4, y - 14, 2.4, BL, "ACIER_LONG")
     for i, ligne in enumerate(_liste_elements(t["elements"], 70)[:4]):
         D.texte(ligne, x + 4, oy - 14 - 3.4 * i, 2.0)
 
@@ -1477,20 +1502,24 @@ def presentations(D: Dessin):
     """Une présentation (onglet) A1 par planche, avec une fenêtre à l'échelle 1:1 sur la feuille de l'espace objet,
     et l'espace objet ouvert sur l'ensemble des planches : l'utilisateur voit tout le dossier à l'ouverture."""
     W, H = A1
-    for P in D.planches:
+    for P in D.gardes + D.planches:
         lay = D.doc.layouts.new(nom_presentation(P.num, P.titre))
         lay.page_setup(size=(W, H), margins=(0, 0, 0, 0), units="mm")
         lay.add_viewport(center=(W / 2, H / 2), size=(W, H),
                          view_center_point=(P.x0 + W / 2, P.y0 + H / 2), view_height=H)
     if D.planches and "Layout1" in D.doc.layouts:
         D.doc.layouts.delete("Layout1")
-    largeur = len(D.planches) * (W + ESPACE_FEUILLES) - ESPACE_FEUILLES
-    D.doc.set_modelspace_vport(height=max(H, largeur * 0.6) * 1.05, center=(largeur / 2, H / 2))
+    pas = W + ESPACE_FEUILLES
+    largeur = (len(D.gardes) + len(D.planches)) * pas - ESPACE_FEUILLES
+    D.doc.set_modelspace_vport(height=max(H, largeur * 0.6) * 1.05, center=(largeur / 2 - len(D.gardes) * pas, H / 2))
 
 
 def dessiner_plans(lot: dict, projet: dict, bureau: Optional[dict], trame_x: Sequence[float],
                    trame_y: Sequence[float], dalles: Optional[Sequence[dict]] = None,
                    par_element: bool = False) -> Tuple[ezdxf.document.Drawing, dict]:
+    import plans_garde                                     # ces modules utilisent Dessin et Planche définis ici
+    import plans_poteaux
+
     nomen = nomenclature(lot, par_element)
     types, ecartes, mat = nomen["types"], nomen["ecartes"], lot.get("materiaux") or {}
     D = Dessin(projet, bureau or {})
@@ -1510,15 +1539,21 @@ def dessiner_plans(lot: dict, projet: dict, bureau: Optional[dict], trame_x: Seq
                      (200, 120), vue_voile, types, mat, ecartes)
     if nomen["lignes"]:
         planche_nomenclature(D, nomen)
+    files = plans_poteaux.files_poteaux(lot, types)       # après la nomenclature : les numéros historiques ne changent pas
+    plans_poteaux.planches_tableau_poteaux(D, files, types, mat)
+    plans_poteaux.planches_elevation_poteaux(D, files, types, lot, trame_x, trame_y)
+    plans_garde.page_de_garde(D, lot, projet, bureau or {}, len(ecartes))
     presentations(D)
     resume = {
         "planches": [p.titre for p in D.planches],
+        "pages_de_garde": [p.titre for p in D.gardes],
         "niveaux_dessines": [n for g in niveaux for n in g],
         "planches_coffrage": len(niveaux),
         "planches_fondation": n_fondation, "coupes_dallage": coupes["n"],
         "types": {fam: len(liste) for fam, liste in types.items()},
         "elements_dessines": sum(len(t["lignes"]) for liste in types.values() for t in liste),
         "elements_non_dessines": len(ecartes),
+        "poteaux_sans_axe": len(files["sans_axe"]),
         "poids_total_kg": nomen["poids_total_kg"],
         "par_diametre_kg": nomen["par_diametre_kg"],
     }

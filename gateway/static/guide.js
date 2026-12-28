@@ -25,21 +25,21 @@ const AIDE = {
   'd-g': "Revêtement, chape, enduit et cloisons ; le poids propre (25 kN/m³ × h) est ajouté automatiquement.",
   'd-q': "Habitation 1,5 ; bureaux 2,5 ; escaliers et circulations 2,5 kN/m² (NF P 06-001).",
   'd-cont': "Rive : panneau en bord de plancher. Intermédiaire : panneau entouré d'autres panneaux.",
-  'p-trav': "Portées libres des poutrelles entre nus des poutres porteuses, séparées par « ; ». Une seule valeur : travée isostatique.",
-  'p-hourdis': "Hauteur du corps creux : 16 pour un plancher 16+4, 20 pour un 20+5.",
-  'p-h0': "Épaisseur de la dalle de compression coulée sur les hourdis.",
-  'p-b0': "Largeur de la nervure de la poutrelle, d'après le fabricant ou le coffrage.",
-  'p-ent': "Distance entre axes de deux poutrelles voisines, fixée par la largeur du hourdis.",
-  'p-gp': "Poids propre du plancher fini (hourdis + poutrelles + dalle de compression), donné par le fabricant des hourdis.",
-  'p-g': "Revêtement, chape, enduit sous plafond et cloisons ; le poids propre du plancher est saisi à part.",
-  'p-q': "Habitation 1,5 ; bureaux 2,5 ; escaliers et circulations 2,5 kN/m² (NF P 06-001).",
-  'p-type': "Préfabriquées : reprise de bétonnage entre poutrelle et dalle de compression, les étriers sont calculés avec k = 0.",
-  'b-l': "Longueur en console, du nu de la poutre ou du voile d'appui jusqu'au bord libre.",
-  'b-h': "Épaisseur à l'encastrement. Pré-dimensionnement courant : au moins l/10.",
-  'b-g': "Revêtement, forme de pente et étanchéité ; le poids propre est ajouté automatiquement.",
-  'b-q': "Balcons : 3,5 kN/m² (NF P 06-001).",
-  'b-p': "Poids du garde-corps, de l'acrotère ou du muret au bord libre. Un mur maçonné en bout pèse beaucoup : ne l'oubliez pas.",
-  'b-hh': "Poussée horizontale des personnes sur la main courante (à prendre selon l'usage).",
+  'pl-trav': "Portées libres des poutrelles entre nus des poutres porteuses, séparées par « ; ». Une seule valeur : travée isostatique.",
+  'pl-hourdis': "Hauteur du corps creux : 16 pour un plancher 16+4, 20 pour un 20+5.",
+  'pl-h0': "Épaisseur de la dalle de compression coulée sur les hourdis.",
+  'pl-b0': "Largeur de la nervure de la poutrelle, d'après le fabricant ou le coffrage.",
+  'pl-ent': "Distance entre axes de deux poutrelles voisines, fixée par la largeur du hourdis.",
+  'pl-gp': "Poids propre du plancher fini (hourdis + poutrelles + dalle de compression), donné par le fabricant des hourdis.",
+  'pl-g': "Revêtement, chape, enduit sous plafond et cloisons ; le poids propre du plancher est saisi à part.",
+  'pl-q': "Habitation 1,5 ; bureaux 2,5 ; escaliers et circulations 2,5 kN/m² (NF P 06-001).",
+  'pl-type': "Préfabriquées : reprise de bétonnage entre poutrelle et dalle de compression, les étriers sont calculés avec k = 0.",
+  'ba-l': "Longueur en console, du nu de la poutre ou du voile d'appui jusqu'au bord libre.",
+  'ba-h': "Épaisseur à l'encastrement. Pré-dimensionnement courant : au moins l/10.",
+  'ba-g': "Revêtement, forme de pente et étanchéité ; le poids propre est ajouté automatiquement.",
+  'ba-q': "Balcons : 3,5 kN/m² (NF P 06-001).",
+  'ba-p': "Poids du garde-corps, de l'acrotère ou du muret au bord libre. Un mur maçonné en bout pèse beaucoup : ne l'oubliez pas.",
+  'ba-hh': "Poussée horizontale des personnes sur la main courante (à prendre selon l'usage).",
   fis: "Préjudiciable pour les éléments exposés aux intempéries ; très préjudiciable en milieu agressif (bord de mer, sol).",
   ns: "Effort normal de service transmis par le poteau (G + Q).",
   nu: "Effort normal ELU. Laissé vide, 1,5 × Ns est utilisé.",
@@ -128,7 +128,7 @@ function conseil(probleme) {
 
 /* Verdict en clair après un calcul unitaire. */
 function boiteVerdict(ok, phrase, actions = []) {
-  return `<div class="guide-verdict ${ok ? 'ok' : 'ko'}" role="status">
+  return `<div class="guide-verdict ${ok ? 'ok' : 'ko'}">
     <strong>${ok ? 'Vérifié' : 'Non vérifié'}</strong> <span>${phrase}</span>
     ${actions.length ? `<p class="que-faire">Que faire : ${actions.join(' ')}</p>` : ''}</div>`;
 }

@@ -126,7 +126,7 @@ flowchart LR
 - **Flux principal** : onglet « Synthèse de Calcul » → renseigner projet/client/site → « Générer la note de calcul » → `report_service` produit la note HTML A4 (page de garde, références BAEL/RPS, hypothèses, modèle, modules, audit ligne à ligne) → nouvel onglet → impression PDF depuis le navigateur.
 - **Flux alternatifs** :
   - synthèse vide → note émise avec sections « aucun … calculé » + avertissements ;
-  - « Sauvegarder la note » → copie dans `output/note_de_calcul_*.html` sans ouvrir d'onglet.
+  - « Enregistrer la note (HTML) » → copie dans `output/note_de_calcul_*.html` sans ouvrir d'onglet.
 
 ### UC8 — Générer le plan DXF
 
@@ -143,8 +143,8 @@ flowchart LR
 ### UC10 — Synthèse de Calcul
 
 - **Préconditions** : application lancée ; éventuellement des éléments déjà calculés.
-- **Flux principal** : agréger modèle + sismique + modules → afficher le récapitulatif (comptages, valeurs clés) → boutons « Générer la note » / « Sauvegarder la note » / « Générer le plan DXF ».
-- **Flux alternatif** : bouton « Charger le scénario démo R+4 » → pré-remplit tout (Robot simulation + sismique + 1 élément de chaque module).
+- **Flux principal** : agréger modèle + sismique + modules → afficher le récapitulatif (comptages, valeurs clés) → boutons « Générer la note » / « Enregistrer la note (HTML) » / « Générer le plan DXF ».
+- **Flux alternatif** : bouton « Charger l'exemple R+4 » → pré-remplit tout (Robot simulation + sismique + 1 élément de chaque module).
 
 ## 5. Correspondance cas ↔ implémentation
 
