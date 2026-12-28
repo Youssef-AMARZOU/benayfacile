@@ -204,13 +204,16 @@ async function dossierPlansDxf(lot, trame, el, dalles, regroupement) {
   el.innerHTML = '<span class="spinner"></span>Dessin des plans…';
   const p = state.project;
   const r = await api('/api/dxf/plans', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ projet: p.projet, client: p.client, site: p.site, indice: p.indice, lot,
+    body: JSON.stringify({ projet: p.projet, client: p.client, site: p.site, indice: p.indice,
+      architecte: p.architecte, controle: p.controle, lot,
       trame_x_m: trame?.x || [], trame_y_m: trame?.y || [], dalles: dalles || [], regroupement: regroupement || 'type', bureau: state.bureau }) });
   const url = '/api/dxf/download/' + encodeURIComponent(r.fichier);
   const types = Object.entries(r.types).filter(([, n]) => n).map(([f, n]) => `${n} ${f}`).join(', ');
-  const planches = r.planches.map((t, i) => `<li>${String(i + 1).padStart(2, '0')} ${esc(t)}</li>`).join('');
+  const gardes = r.pages_de_garde || [];
+  const planches = gardes.map(t => `<li>00 ${esc(t)}</li>`).join('')
+    + r.planches.map((t, i) => `<li>${String(i + 1).padStart(2, '0')} ${esc(t)}</li>`).join('');
   const nv = r.niveaux_dessines || [];
-  el.innerHTML = `<b>${r.planches.length} planches A1</b>, une par onglet de présentation dans AutoCAD (en bas de l'écran)`
+  el.innerHTML = `<b>${gardes.length + r.planches.length} planches A1</b>, une par onglet de présentation dans AutoCAD (en bas de l'écran)`
     + (nv.length ? `, dont ${r.planches_coffrage} plans de coffrage couvrant ${nv.length} niveaux (${esc(nv[0])} à ${esc(nv[nv.length - 1])})` : '')
     + ' :'
     + `<ol class="planches">${planches}</ol>`

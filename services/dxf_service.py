@@ -262,6 +262,8 @@ class PlansInput(BaseModel):
     client: str = ""
     site: str = ""
     indice: str = "A"
+    architecte: str = ""
+    controle: str = ""                 # bureau de contrôle
     lot: dict                          # réponse de POST /lot (moteur)
     trame_x_m: List[float] = []
     trame_y_m: List[float] = []
@@ -278,7 +280,8 @@ def _slug(texte: str) -> str:
 @app.post("/plans")
 def plans(inp: PlansInput):
     """Dossier de plans de ferraillage de tout le modèle (un DXF, plusieurs planches A1)."""
-    projet = {"projet": inp.projet, "client": inp.client, "site": inp.site, "indice": inp.indice}
+    projet = {"projet": inp.projet, "client": inp.client, "site": inp.site, "indice": inp.indice,
+              "architecte": inp.architecte, "controle": inp.controle}
     doc, resume = dessiner_plans(inp.lot, projet, lire_bureau(inp.bureau), inp.trame_x_m, inp.trame_y_m, inp.dalles,
                                  par_element=inp.regroupement == "element")
     now = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")

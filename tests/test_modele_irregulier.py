@@ -74,7 +74,7 @@ def test_plans_modele_irregulier(modele):
     textes = {t.dxf.text for t in doc.modelspace().query("TEXT")}
     assert {"AA", "AB"} <= textes                                    # repères de files au-delà de Z dessinés
     assert not any(t in textes for t in ("[", "\\", "]"))            # plus de caractères après Z
-    assert len(doc.layouts.names_in_taborder()) == len(res["planches"]) + 1
+    assert len(doc.layouts.names_in_taborder()) == len(res["planches"]) + len(res["pages_de_garde"]) + 1
 
 
 def test_metre_modele_irregulier(modele):

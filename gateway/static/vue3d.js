@@ -184,8 +184,8 @@
 
     function couleur(p) {
       const e = st.etats[p.id]?.statut;
-      if (e === 'verifie') return jeton('--verifie', '#2f6b3a');
-      if (e === 'a_revoir' || e === 'erreur') return jeton('--non-verifie', '#b3301d');
+      if (e === 'verifie') return jeton('--verifie', '#2b6235');
+      if (e === 'a_revoir' || e === 'erreur') return jeton('--non-verifie', '#b01e1e');
       if (e === 'incomplet') return jeton('--attention', '#7a4f00');
       if (p.fam === 'autres') return jeton('--graphite-3', '#888');
       if (p.cat === 'longrine') return jeton('--v3d-longrines', '#5b4a8a');
@@ -212,7 +212,7 @@
         ctx.fillStyle = jeton('--graphite-3', '#666'); ctx.font = '13px ' + jeton('--police-texte', 'sans-serif');
         ctx.textAlign = 'center'; ctx.fillText('Aucun élément positionné dans ce modèle.', W / 2, H / 2); return;
       }
-      const texte = jeton('--graphite-2', '#444'), axes = jeton('--v3d-axes', '#b3301d'), police = jeton('--police-texte', 'sans-serif');
+      const texte = jeton('--graphite-2', '#444'), axes = jeton('--v3d-axes', '#8a3324'), police = jeton('--police-texte', 'sans-serif');
       // trame au sol
       const z0 = st.min ? st.min[2] : 0, { x: tx, y: ty } = st.trame;
       ctx.lineWidth = 1; ctx.setLineDash([6, 3, 1, 3]); ctx.strokeStyle = axes; ctx.globalAlpha = 0.55;

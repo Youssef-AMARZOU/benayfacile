@@ -90,7 +90,8 @@ def test_dessin_complet_valide(simulation):
     doc, res = pf.dessiner_plans(lot, PROJET, {"nom": "BET"}, o["trame_x_m"], o["trame_y_m"])
     assert [t for t in res["planches"] if not t.startswith("Coffrage")] == [
         "Plan de fondation", "Ferraillage des semelles", "Ferraillage des poteaux",
-        "Ferraillage des poutres", "Ferraillage des voiles", "Nomenclature des aciers"]
+        "Ferraillage des poutres", "Ferraillage des voiles", "Nomenclature des aciers",
+        "Tableau des poteaux", "Élévation des files de poteaux"]
     assert res["elements_dessines"] == 124 and res["elements_non_dessines"] == 0
     assert not doc.audit().has_errors
     msp = doc.modelspace()
@@ -102,13 +103,14 @@ def test_dessin_complet_valide(simulation):
     # chaque planche A1 a son cartouche : le titre de la planche y figure
     for titre in res["planches"]:
         assert textes.count(titre) >= 2                          # titre de planche + cartouche
-    # une présentation (onglet AutoCAD) par planche, dans l'ordre, avec une fenêtre sur sa feuille
+    # une présentation (onglet AutoCAD) par planche, dans l'ordre, avec une fenêtre sur sa feuille ;
+    # la page de garde (00) vient en premier, à gauche de la planche 01
     onglets = doc.layouts.names_in_taborder()
-    assert onglets == ["Model"] + [f"{i:02d} {t}" for i, t in enumerate(res["planches"], start=1)]
+    assert onglets == ["Model", "00 Page de garde"] + [f"{i:02d} {t}" for i, t in enumerate(res["planches"], start=1)]
     for i, nom in enumerate(onglets[1:]):
         vues = [v for v in doc.layouts.get(nom).viewports() if v.dxf.status != 1]
         assert len(vues) == 1
-        assert vues[0].dxf.view_center_point.x == pytest.approx(i * (pf.A1[0] + pf.ESPACE_FEUILLES) + pf.A1[0] / 2)
+        assert vues[0].dxf.view_center_point.x == pytest.approx((i - 1) * (pf.A1[0] + pf.ESPACE_FEUILLES) + pf.A1[0] / 2)
 
 
 def test_nom_presentation_sans_caracteres_interdits():
