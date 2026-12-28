@@ -279,7 +279,7 @@
     function legendeMaj() {
       const n = (f) => st.prims.filter(p => p.fam === f).length;
       const calc = Object.keys(st.etats).length;
-      const puce = (v, t) => `<span class="v3d-puce" style="background:var(${v})"></span>${t}`;
+      const puce = (v, t) => `<span class="v3d-cle"><span class="v3d-puce" style="background:var(${v})"></span>${t}</span>`;
       legende.innerHTML = (calc
         ? [puce('--verifie', 'vérifié'), puce('--non-verifie', 'à revoir / erreur'), puce('--attention', 'incomplet')].join(' ')
         : [puce('--v3d-poteaux', 'poteaux'), puce('--v3d-poutres', 'poutres'),
@@ -289,7 +289,7 @@
         + ` <span class="v3d-compte">${n('poteaux')} poteaux · ${n('poutres')} poutres · ${n('voiles')} voiles · ${n('dalles')} panneaux · ${st.niveaux.length} niveaux`
         + (n('autres') ? ` · ${n('autres')} élément(s) incliné(s) non calculé(s), en gris` : '')
         + (st.supposee ? ' · hauteur d’étage non lue : 3,00 m supposés pour l’affichage' : '')
-        + '</span><span class="v3d-aide">Glisser : tourner · Maj + glisser : déplacer · Molette : zoom · Double-clic : recentrer</span>';
+        + '</span><span class="v3d-aide">Glisser : tourner · Maj + glisser : déplacer · Molette : zoom · Double-clic : recentrer · Clavier : flèches, + et −</span>';
     }
 
     // ---------- interaction ----------

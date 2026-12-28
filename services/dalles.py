@@ -236,7 +236,9 @@ def dalle(inp: DalleInput) -> dict:
         "appuis": arm(k["appui"] * m0x, dx, max(ax_min, nf(dx)), st["principal"]),
     }
     if un_sens:   # armatures de répartition ≥ As/4 (A.8.2,41)
-        a_rep = max(resultats["x_travee"]["ferraillage"]["as_fournie_cm2_m"] / 4.0, ay_min)
+        # aucune nappe ne convient (dalle trop mince) : As/4 se prend sur la section requise, et la dalle est « à revoir »
+        xt = resultats["x_travee"]
+        a_rep = max((xt["ferraillage"]["as_fournie_cm2_m"] or xt["as_retenue_cm2_m"]) / 4.0, ay_min)
         resultats["y_travee"] = {"repartition": True, "as_retenue_cm2_m": round(a_rep, 2),
                                  "ferraillage": choisir_treillis(a_rep, h, st["repartition"])}
     else:
