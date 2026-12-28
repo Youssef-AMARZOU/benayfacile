@@ -14,6 +14,7 @@ import metre as M  # noqa: E402
 import plans_ferraillage as pf  # noqa: E402
 from common import indice_file, lettre_file, rang_niveau  # noqa: E402
 from robot_ossature import nom_niveau  # noqa: E402
+from donnees import MATERIAUX  # noqa: E402
 
 NIVEAUX = 27                                   # RDC à R+26, comme le modèle du testeur
 TX = [0.0, 4.2, 9.35, 13.0]                     # portées inégales
@@ -47,7 +48,7 @@ def modele():
                                 "vu_kn": round(14.0 * l * 0.58, 1)})
     rnd.shuffle(poteaux)          # ordre quelconque, comme les numéros de barres d'un vrai modèle
     rnd.shuffle(poutres)
-    lot = e.lot(e.LotInput(poteaux=poteaux, poutres=poutres))
+    lot = e.lot(e.LotInput(poteaux=poteaux, poutres=poutres, materiaux=MATERIAUX))
     return lot, points
 
 

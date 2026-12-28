@@ -13,18 +13,19 @@ import plans_ferraillage as pf  # noqa: E402
 import plans_poteaux as pp  # noqa: E402
 import robot_ossature as ro  # noqa: E402
 from common import lettre_file  # noqa: E402
+from donnees import MATERIAUX, sans_moment  # noqa: E402
 
 FAMILLES = ("poteaux", "poutres", "semelles", "voiles")
 TABLEAU, ELEVATION = "Tableau des poteaux", "Élévation des files de poteaux"
 
 
 def calculer(o):
-    return e.lot(e.LotInput(**{k: o.get(k) or [] for k in FAMILLES}))
+    return e.lot(e.LotInput(**{k: o.get(k) or [] for k in FAMILLES}, materiaux=MATERIAUX))
 
 
 def modele(modifier=None):
     """Exemple R+4, modifié avant le calcul : le moteur décide lui-même de ce qui est vérifié."""
-    o = ro.ossature_simulation()
+    o = sans_moment(ro.ossature_simulation())
     if modifier:
         modifier(o)
     return o, calculer(o)

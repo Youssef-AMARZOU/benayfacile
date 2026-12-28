@@ -9,6 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services")
 
 import engine_service as e  # noqa: E402
 import robot_ossature as ro  # noqa: E402
+from donnees import MATERIAUX  # noqa: E402
 
 
 # ---------- fonctions de lecture ----------
@@ -63,22 +64,24 @@ def test_simulation_comptes_et_descente_de_charges():
 
 # ---------- calcul en lot ----------
 def test_lot_simulation_tout_verifie():
+    # 45 poteaux avec Mx et My et 10 voiles avec V : efforts non repris par le ferraillage, donc à revoir
     o = ro.ossature_simulation()
-    r = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}))
+    r = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
     assert r["resume"]["total"] == 124
-    assert r["resume"]["verifie"] == 124
+    assert r["resume"]["verifie"] == 69 and r["resume"]["a_revoir"] == 55
     p = next(l for l in r["poteaux"] if l["nom"] == "P B2" and l["niveau"] == "RDC")
     assert 0 < p["resultat"]["nu_rapport"] < 1
 
 
 def test_lot_signale_les_elements_incomplets_et_hors_domaine():
     r = e.lot(e.LotInput(
+        materiaux=MATERIAUX,
         poteaux=[
             {"id": "P1", "nom": "P1", "a_cm": None, "b_cm": 30, "lf_m": 2.1, "nu_kn": 900},   # section non lue
-            {"id": "P2", "nom": "P2", "a_cm": 20, "b_cm": 20, "lf_m": 2.1, "nu_kn": 4000},    # surchargé
+            {"id": "P2", "nom": "P2", "a_cm": 20, "b_cm": 20, "lf_m": 2.1, "nu_kn": 4000, "mx_knm": 0, "my_knm": 0},    # surchargé
         ],
         voiles=[{"id": "V1", "nom": "V1", "longueur_m": 4, "ep_cm": 18, "n_kn": None}],    # efforts à saisir
-        poutres=[{"id": "B1", "nom": "B1", "b_cm": 5, "h_cm": 50, "mu_knm": 100}],          # b hors domaine
+        poutres=[{"id": "B1", "nom": "B1", "b_cm": 5, "h_cm": 50, "mu_knm": 100, "ms_knm": 100 / 1.5, "vu_kn": 0}],          # b hors domaine
     ))
     statuts = {l["id"]: l["statut"] for fam in ("poteaux", "voiles", "poutres") for l in r[fam]}
     assert statuts == {"P1": "incomplet", "P2": "a_revoir", "V1": "incomplet", "B1": "erreur"}
@@ -140,7 +143,7 @@ def test_extraction_com_portique():
     s = o["semelles"][0]
     assert s["nu_kn"] == 1200.0 and s["a_poteau_cm"] == 40.0
     # le lot calcule directement ce qui a été lu
-    r = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}))
+    r = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
     assert r["resume"]["incomplet"] == 0 and r["resume"]["erreur"] == 0
 
 
@@ -179,13 +182,13 @@ def test_erreurs_de_lecture_regroupees():
 
 def test_poteau_section_trop_petite_est_signalee():
     # 20×20 sous 4000 kN : As calculé ≫ 5 % B (A.8.1,22), même si Nu/Nu,lim < 1 avec 16 HA32
-    r = e.poteau(e.PoteauInput(a_cm=20, b_cm=20, lf_m=2.1, nu_kn=4000))
+    r = e.poteau(e.PoteauInput(a_cm=20, b_cm=20, lf_m=2.1, nu_kn=4000, fc28_mpa=25, fe_mpa=500, cover_mm=30))
     assert r["section_suffisante"] is False and "A.8.1,22" in r["warn"]
-    assert e.poteau(e.PoteauInput(a_cm=40, b_cm=40, lf_m=2.1, nu_kn=1700))["warn"] is None
+    assert e.poteau(e.PoteauInput(a_cm=40, b_cm=40, lf_m=2.1, nu_kn=1700, fc28_mpa=25, fe_mpa=500, cover_mm=30))["warn"] is None
 
 
 def test_lot_erreurs_de_saisie_en_clair():
-    r = e.lot(e.LotInput(poutres=[{"id": "B1", "nom": "B1", "b_cm": 5, "h_cm": 50, "mu_knm": 100}]))
+    r = e.lot(e.LotInput(poutres=[{"id": "B1", "nom": "B1", "b_cm": 5, "h_cm": 50, "mu_knm": 100, "ms_knm": 100 / 1.5, "vu_kn": 0}], materiaux=MATERIAUX))
     assert r["poutres"][0]["problemes"] == ["b_cm doit être supérieur à 10"]
 
 

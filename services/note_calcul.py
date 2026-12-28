@@ -32,6 +32,7 @@ import pathlib
 
 from tex_mathml import mathml
 from common import CATEGORIES_POUTRE, ROLES_POTEAU, cote_niveau
+from statuts import est_verifie
 
 POLICES = pathlib.Path(__file__).resolve().parent / "polices"
 
@@ -103,30 +104,44 @@ def _css_chaine(t: str) -> str:
 
 def materiaux(inp: dict) -> dict:
     m = dict((inp.get("lot") or {}).get("materiaux") or {})
-    fc = float(m.get("fc28_mpa") or _premier(inp, "fc28_mpa") or 25.0)
-    fe = float(m.get("fe_mpa") or 500.0)
-    fiss = m.get("fissuration") or "prejudiciable"
-    sol = m.get("sigma_sol_bar") or next((s.get("sigma_sol_bar") for s in (inp.get("semelles_isolees") or [])
-                                          if s.get("sigma_sol_bar")), None)
-    ft = 0.6 + 0.06 * fc
-    lim_prej = min(2 / 3 * fe, max(0.5 * fe, 110 * math.sqrt(ETA_HA * ft)))
-    sigma_st = {"peu_prejudiciable": 2 / 3 * fe, "prejudiciable": lim_prej, "tres_prejudiciable": 0.8 * lim_prej}[fiss]
-    return {
-        "fc28": fc, "ft28": ft, "fbu": 0.85 * fc / GAMMA_B, "sigma_bc": 0.6 * fc,
-        "Eij": 11000 * fc ** (1 / 3), "Evj": 3700 * fc ** (1 / 3),
-        "fe": fe, "fsu": fe / GAMMA_S, "sigma_st": sigma_st, "fissuration": fiss,
-        "sigma_sol": sol,
-        "enrobage_poteau": m.get("enrobage_poteau_mm", 30), "enrobage_poutre": m.get("enrobage_poutre_mm", 40),
-        "enrobage_semelle": m.get("enrobage_semelle_mm", 50),
-    }
+    semelles = ("semelles_isolees", "semelles_filantes")
+
+    def valeur(cle, familles, cle_element=None):
+        v = m.get(cle)
+        return v if v is not None else _commune(inp, familles, cle_element or cle)
+
+    fc = valeur("fc28_mpa", ("poteaux", "poutres", "voiles") + semelles)
+    fe = valeur("fe_mpa", ("poteaux", "poutres", "voiles") + semelles)
+    fiss = valeur("fissuration", ("poutres",))
+    r = {"fc28": fc, "ft28": None, "fbu": None, "sigma_bc": None, "Eij": None, "Evj": None,
+         "fe": fe, "fsu": None, "sigma_st": None, "fissuration": fiss,
+         "sigma_sol": valeur("sigma_sol_bar", semelles),
+         "enrobage_poteau": valeur("enrobage_poteau_mm", ("poteaux",), "enrobage_mm"),
+         "enrobage_poutre": valeur("enrobage_poutre_mm", ("poutres",), "enrobage_mm"),
+         "enrobage_semelle": valeur("enrobage_semelle_mm", semelles, "enrobage_mm")}
+    if fc is not None:
+        r.update(ft28=0.6 + 0.06 * fc, fbu=0.85 * fc / GAMMA_B, sigma_bc=0.6 * fc,
+                 Eij=11000 * fc ** (1 / 3), Evj=3700 * fc ** (1 / 3))
+    if fe is not None:
+        r["fsu"] = fe / GAMMA_S
+    if None not in (fc, fe, fiss):
+        lim_prej = min(2 / 3 * fe, max(0.5 * fe, 110 * math.sqrt(ETA_HA * r["ft28"])))
+        r["sigma_st"] = {"peu_prejudiciable": 2 / 3 * fe, "prejudiciable": lim_prej, "tres_prejudiciable": 0.8 * lim_prej}[fiss]
+    return r
 
 
-def _premier(inp: dict, cle: str):
-    for fam in ("poteaux", "poutres", "voiles"):
-        for e in inp.get(fam) or []:
-            if e.get(cle):
-                return e[cle]
-    return None
+def _pour(m: dict, element: dict) -> dict:
+    """Matériaux d'un élément : ceux de son propre calcul, à défaut ceux du projet."""
+    if element.get("fc28_mpa") is None or element.get("fe_mpa") is None:
+        return m
+    return materiaux({"lot": {"materiaux": {"fc28_mpa": element["fc28_mpa"], "fe_mpa": element["fe_mpa"],
+                                            "fissuration": element.get("fissuration") or m["fissuration"]}}})
+
+
+def _commune(inp: dict, familles, cle: str):
+    """Valeur commune aux éléments calculés ; absente, ou différente d'un élément à l'autre : aucune."""
+    valeurs = {e[cle] for fam in familles for e in inp.get(fam) or [] if e.get(cle) is not None}
+    return valeurs.pop() if len(valeurs) == 1 else None
 
 
 SYSTEMES = {"portiques_ba": "portiques en béton armé", "voile_portique": "système mixte voiles-portiques",
@@ -142,38 +157,17 @@ FISSURATION = {"peu_prejudiciable": "peu préjudiciable", "prejudiciable": "pré
 
 # ───────────────────────── vérifications et types ─────────────────────────
 
-def ok_poteau(p: dict) -> bool:
-    fc = p.get("flexion_composee") or {}
-    tm = fc.get("taux_utilisation_moment")
-    return ((p.get("nu_rapport") or 0) <= 1 and p.get("section_suffisante", True) is not False
-            and p.get("applicable_b841", True) is not False and not fc.get("capacite_insuffisante")
-            and not (isinstance(tm, (int, float)) and tm > 1))
-
-
-def ok_poutre(p: dict) -> bool:
-    return ((p.get("els") or {}).get("sigma_st_ok", True) and (p.get("effort_tranchant") or {}).get("tau_u_ok", True)
-            and p.get("mode", "simple") == "simple")
-
-
-def ok_semelle(s: dict) -> bool:
-    return bool((s.get("poinconnement") or {}).get("ok", True)) and (s.get("sigma_min_bar") or 0) >= 0
-
-
-def ok_voile(v: dict) -> bool:
-    return bool(v.get("compression_ok", True)) and bool(v.get("tau_ok", True))
-
-
 def _nom(e: dict, i: int, prefixe: str) -> str:
     return f"{e.get('nom')}{' (' + e['niveau'] + ')' if e.get('niveau') else ''}" if e.get("nom") else f"{prefixe}{i + 1}"
 
 
-def grouper(elements: List[dict], cle, prefixe: str, verif) -> List[dict]:
+def grouper(elements: List[dict], cle, prefixe: str) -> List[dict]:
     groupes: "OrderedDict[tuple, dict]" = OrderedDict()
     for i, e in enumerate(elements):
         g = groupes.setdefault(cle(e), {"elements": [], "noms": [], "ok": True})
         g["elements"].append(e)
         g["noms"].append(_nom(e, i, prefixe))
-        g["ok"] = g["ok"] and verif(e)
+        g["ok"] = g["ok"] and est_verifie(e)
     out = []
     for n, g in enumerate(groupes.values(), start=1):
         g["code"] = f"{prefixe}{n}"
@@ -181,7 +175,7 @@ def grouper(elements: List[dict], cle, prefixe: str, verif) -> List[dict]:
     return out
 
 
-def grouper_par(elements: List[dict], champ: str, table: dict, defaut: str, cle, verif) -> List[dict]:
+def grouper_par(elements: List[dict], champ: str, table: dict, defaut: str, cle) -> List[dict]:
     """Types regroupés par catégorie (poutre / longrine / chaînage, poteau / fût), chacun avec son préfixe."""
     cats: "OrderedDict[str, List[dict]]" = OrderedDict()
     for e in elements:
@@ -189,7 +183,7 @@ def grouper_par(elements: List[dict], champ: str, table: dict, defaut: str, cle,
     out = []
     for c in sorted(cats, key=list(table).index):
         pre = table[c]["prefixe"]
-        for t in grouper(cats[c], cle, pre, verif):
+        for t in grouper(cats[c], cle, pre):
             t["prefixe"], t["categorie"] = pre, c
             out.append(t)
     return out
@@ -526,7 +520,7 @@ def hypotheses(inp: dict, m: dict) -> str:
         kv4([("Enrobage des poteaux", "c", fr(m["enrobage_poteau"], 0), "mm"),
              ("Enrobage des poutres", "c", fr(m["enrobage_poutre"], 0), "mm"),
              ("Enrobage des fondations", "c", fr(m["enrobage_semelle"], 0), "mm"),
-             ("Fissuration", "", esc(FISSURATION.get(m["fissuration"], m["fissuration"])), ""),
+             ("Fissuration", "", esc(FISSURATION.get(m["fissuration"], "à préciser")), ""),
              ("Contrainte limite de l'acier en service", r"\overline{\sigma}_{st}", fr(m["sigma_st"], 1), "MPa")],
             "Enrobages et fissuration"),
         "<h3>3.4 Sol de fondation</h3>",
@@ -560,7 +554,11 @@ def modelisation(inp: dict) -> str:
         lignes.append(("Modèle", esc(r["nom"])))
     if oss.get("resume"):
         lignes.append(("Éléments", esc(", ".join(f"{v} {k}" for k, v in oss["resume"].items() if v))))
-    if oss.get("cas_elu") or oss.get("cas_els"):
+    if oss.get("combinaisons_lues"):
+        for typ in ("ELU", "ELS"):
+            noms = [c["nom"] for c in oss["combinaisons_lues"] if c["type"] == typ]
+            lignes.append((f"Combinaisons {typ} vérifiées", esc(", ".join(noms) or "aucune")))
+    elif oss.get("cas_elu") or oss.get("cas_els"):
         lignes.append(("Combinaisons lues", f"ELU n° {esc(oss.get('cas_elu'))}, ELS n° {esc(oss.get('cas_els'))}"))
     comb = r.get("combinaisons") or []
     if comb:
@@ -629,7 +627,7 @@ def section_poteaux(liste: List[dict], m: dict) -> str:
     if not liste:
         return "".join(out + ["<p>Aucun poteau calculé.</p>"])
     types = grouper_par(liste, "role", ROLES_POTEAU, "poteau",
-                        lambda p: (p.get("a_cm"), p.get("b_cm"), (p.get("ferraillage") or {}).get("choix")), ok_poteau)
+                        lambda p: (p.get("a_cm"), p.get("b_cm"), (p.get("ferraillage") or {}).get("choix")))
     if any(t["categorie"] == "fut" for t in types):
         out.append("<p>Les fûts (F), tronçons de poteau entre la semelle et le plancher bas, sont justifiés comme les poteaux, "
                    "avec la longueur de flambement de leur propre hauteur.</p>")
@@ -654,6 +652,7 @@ def section_poteaux(liste: List[dict], m: dict) -> str:
     out.append("<p>Nous détaillons ci-dessous le calcul du poteau le plus chargé de l'ouvrage ; les autres poteaux suivent la même démarche.</p>")
     alpha_tex = (rf"\alpha = \frac{{0{{,}}85}}{{1 + 0{{,}}2 \left( \frac{{{tx(p.get('lambda'))}}}{{35}} \right)^2}}"
                  if (p.get("lambda") or 0) <= 50 else rf"\alpha = 0{{,}}6 \left( \frac{{50}}{{{tx(p.get('lambda'))}}} \right)^2")
+    m = _pour(m, p)
     lignes_calc = [
         ("Section", im(rf"B = a \times b = {tx(a, 0)} \times {tx(b, 0)}\ \text{{cm}}"), f"{fr(p.get('B_m2'), 4)} m²"),
         ("Rayon de giration", im(rf"i = \frac{{a}}{{\sqrt{{12}}}} = \frac{{{tx(min(a, b) / 100)}}}{{\sqrt{{12}}}}"), f"{fr(i_min, 4)} m"),
@@ -669,9 +668,14 @@ def section_poteaux(liste: List[dict], m: dict) -> str:
          f"{fr(max(p.get('as_min_long_cm2') or 0, p.get('as_min_sect_cm2') or 0))} cm²"),
         ("Section maximale", im(r"A_{\max} = 5\,\%\, B"), f"{fr(p.get('as_max_5pct_cm2'))} cm²"),
     ]
-    if fc.get("moment_capable_knm") is not None:
-        lignes_calc.append(("Flexion composée", im(rf"M = {tx(fc.get('moment_applique_knm'), 1)}\ \text{{kN·m}} \le M_{{Rd}} = {tx(fc.get('moment_capable_knm'), 1)}\ \text{{kN·m}}"),
-                            f"taux {fr(fc.get('taux_utilisation_moment'), 2)}" if fc.get("taux_utilisation_moment") is not None else "—"))
+    if fc.get("mrdx_knm") is not None:
+        lignes_calc.append(("Position des aciers", im(rf"d' = c + \phi_t + \phi_l / 2 = {tx(p.get('enrobage_mm'), 0)} + {tx(fc.get('cadre_mm'), 0)} + {tx(fer.get('diametre_mm'), 0)} / 2"),
+                            f"{fr(fc.get('dprime_mm'), 0)} mm"))
+        lignes_calc.append(("Flexion composée", im(rf"\frac{{|M_x|}}{{M_{{Rd,x}}}} + \frac{{|M_y|}}{{M_{{Rd,y}}}} = \frac{{{tx(abs(fc['mx_knm']), 1)}}}{{{tx(fc['mrdx_knm'], 1)}}} + \frac{{{tx(abs(fc['my_knm']), 1)}}}{{{tx(fc['mrdy_knm'], 1)}}}"),
+                            f"taux {fr(fc.get('taux_utilisation_moment'), 2)}" if fc.get("taux_utilisation_moment") is not None else "aucun moment repris"))
+        if fc.get("combinaison"):
+            lignes_calc.append(("Combinaison déterminante", esc(fc["combinaison"]),
+                                f"N = {fr(fc.get('nu_kn'), 1)} kN, Mx = {fr(fc['mx_knm'], 1)}, My = {fr(fc['my_knm'], 1)} kN·m"))
     out.append(calcul(lignes_calc))
     return "".join(out)
 
@@ -681,13 +685,13 @@ def section_poutres(liste: List[dict], m: dict) -> str:
            "<p>Les poutres sont dimensionnées en flexion simple à l'ELU, avec le diagramme rectangulaire simplifié :</p>",
            EQ(r"\mu = \frac{M_u}{b \, d^2 \, f_{bu}} \;,\qquad \alpha = 1{,}25 \left( 1 - \sqrt{1 - 2\mu} \right) \;,\qquad Z = d \, (1 - 0{,}4\,\alpha) \;,\qquad A_s = \frac{M_u}{Z \, f_{su}}"),
            "<p>Elles sont ensuite vérifiées à l'ELS (" + im("n = 15") + ") et à l'effort tranchant. "
-           f"La fissuration étant {FISSURATION.get(m['fissuration'], '')}, la contrainte de l'acier en service est limitée à "
+           f"La fissuration étant {FISSURATION.get(m['fissuration'], 'celle de chaque poutre')}, la contrainte de l'acier en service est limitée à "
            + im(r"\overline{\sigma}_{st}") + " ; lorsque cette limite gouverne, nous avons augmenté la section d'acier "
            "en conséquence. Les barres retenues tiennent dans la largeur de la poutre, en un ou deux lits.</p>"]
     if not liste:
         return "".join(out + ["<p>Aucune poutre calculée.</p>"])
     types = grouper_par(liste, "categorie", CATEGORIES_POUTRE, "poutre",
-                        lambda p: (p.get("b_cm"), p.get("h_cm"), (p.get("ferraillage") or {}).get("choix")), ok_poutre)
+                        lambda p: (p.get("b_cm"), p.get("h_cm"), (p.get("ferraillage") or {}).get("choix")))
     autres = [CATEGORIES_POUTRE[c]["pluriel"].lower() + f" ({CATEGORIES_POUTRE[c]['prefixe']})"
               for c in ("longrine", "chainage") if any(t["categorie"] == c for t in types)]
     if autres:
@@ -712,6 +716,7 @@ def section_poutres(liste: List[dict], m: dict) -> str:
                        largeurs=[5, 9, 4, 14, 11, 8, 7, 11, 10, 11, 10],
                        titre="Types de poutres" + (", longrines et chaînages" if autres else "")))
     p = max(liste, key=lambda x: x.get("mu_knm") or x.get("as_retenue_cm2") or 0)
+    m = _pour(m, p)
     els, tau = p.get("els") or {}, p.get("effort_tranchant") or {}
     b, d = (p.get("b_cm") or 0) / 100, p.get("d_m") or 0
     mu = p.get("mu_knm")
@@ -747,7 +752,7 @@ def section_semelles(liste: List[dict], m: dict) -> str:
            EQ(r"N_u \le 0{,}045 \, u_c \, h \, \frac{f_{c28}}{\gamma_b}")]
     if not liste:
         return "".join(out + ["<p>Aucune semelle calculée.</p>"])
-    types = grouper(liste, lambda s: (s.get("A_m"), s.get("B_m"), s.get("H_m"), s.get("acier_x"), s.get("acier_y")), "S", ok_semelle)
+    types = grouper(liste, lambda s: (s.get("A_m"), s.get("B_m"), s.get("H_m"), s.get("acier_x"), s.get("acier_y")), "S")
 
     def ns_fut(t):
         zs = sorted({round((e.get("fut") or {}).get("z_haut_m"), 3) for e in t["elements"]
@@ -797,7 +802,7 @@ def section_voiles(liste: List[dict], m: dict) -> str:
            EQ(r"\sigma = \frac{N}{e \, L} \pm \frac{6 \, M}{e \, L^2} \;,\qquad \sigma_{\max} \le 0{,}6 \, f_{c28} \;,\qquad \tau_u = \frac{V}{e \, L}")]
     if not liste:
         return "".join(out + ["<p>Aucun voile calculé.</p>"])
-    types = grouper(liste, lambda v: (v.get("longueur_m"), v.get("ep_cm"), round(v.get("as_rive_cm2") or 0, 1)), "V", ok_voile)
+    types = grouper(liste, lambda v: (v.get("longueur_m"), v.get("ep_cm"), round(v.get("as_rive_cm2") or 0, 1)), "V")
     lignes = []
     for t in types:
         e = max(t["elements"], key=lambda v: v.get("sigma_max_mpa") or 0)
@@ -810,6 +815,7 @@ def section_voiles(liste: List[dict], m: dict) -> str:
                        lignes, ["", "c", "c", "el", "", "n", "n", "n", "n", "n", "c"],
                        largeurs=[6, 10, 4, 9, 11, 9, 9, 8, 8, 14, 12], titre="Types de voiles"))
     v = max(liste, key=lambda x: x.get("sigma_max_mpa") or 0)
+    m = _pour(m, v)
     e_m, L = (v.get("ep_cm") or 0) / 100, v.get("longueur_m") or 0
     out.append(f"<h4>Exemple de calcul : voile le plus sollicité, {esc(_nom(v, 0, 'V'))}</h4>")
     out.append(calcul([
@@ -817,7 +823,7 @@ def section_voiles(liste: List[dict], m: dict) -> str:
         ("Efforts", im(rf"N = {tx(v.get('n_kn'), 1)}\ \text{{kN}} \;,\; M = {tx(v.get('m_knm'), 1)}\ \text{{kN·m}} \;,\; V = {tx(v.get('v_kn'), 1)}\ \text{{kN}}"), ""),
         ("Contrainte maximale", im(r"\sigma_{\max} = \frac{N}{e \, L} + \frac{6 \, M}{e \, L^2}"), f"{fr(v.get('sigma_max_mpa'), 2)} MPa"),
         ("Contrainte minimale", im(r"\sigma_{\min} = \frac{N}{e \, L} - \frac{6 \, M}{e \, L^2}"), f"{fr(v.get('sigma_min_mpa'), 2)} MPa"),
-        ("On vérifie que", im(rf"\sigma_{{\max}} \le 0{{,}}6 \, f_{{c28}} = {tx(0.6 * m['fc28'], 1)}\ \text{{MPa}}"), etat(v.get("compression_ok", True))),
+        ("On vérifie que", im(rf"\sigma_{{\max}} \le 0{{,}}6 \, f_{{c28}} = {tx(m['sigma_bc'], 1)}\ \text{{MPa}}"), etat(v.get("compression_ok", True))),
         ("Cisaillement", im(rf"\tau_u = {tx(v.get('tau_u_mpa'), 3)}\ \text{{MPa}} \le {tx(v.get('tau_u_lim_mpa'))}\ \text{{MPa}}"), etat(v.get("tau_ok", True))),
         ("Section", esc(v.get("mode")), f"As rive = {fr(v.get('as_rive_cm2'))} cm²"),
     ]))
@@ -1021,15 +1027,23 @@ def quantites(inp: dict) -> str:
     return "".join(out)
 
 
+def motif_sans_valeur(texte: str) -> str:
+    """La raison sans ses valeurs entre parenthèses, propres à un élément : les éléments de même raison se regroupent."""
+    return re.sub(r" \([^()]*\d[^()]*\)", "", texte)
+
+
 def conclusion(inp: dict, bur: dict, date: str) -> str:
-    reserves = []
-    for fam, verif, nom in (("poteaux", ok_poteau, "Poteau"), ("poutres", ok_poutre, "Poutre"),
-                            ("semelles_isolees", ok_semelle, "Semelle"), ("voiles", ok_voile, "Voile"),
+    reserves, motifs = [], OrderedDict()
+    for fam, verif, nom in (("poteaux", est_verifie, "Poteau"), ("poutres", est_verifie, "Poutre"),
+                            ("semelles_isolees", est_verifie, "Semelle"), ("voiles", est_verifie, "Voile"),
                             ("dalles", lambda d: bool(d.get("verifie")), "Dalle"), ("balcons", lambda b: bool(b.get("verifie")), "Balcon"),
                             ("planchers", lambda p: bool(p.get("verifie")), "Plancher")):
         for i, e in enumerate(inp.get(fam) or []):
             if not verif(e):
-                reserves.append(f"{nom} {_nom(e, i, nom[0])}")
+                qui = f"{nom} {_nom(e, i, nom[0])}"
+                reserves.append(qui)
+                for t in e.get("problemes") or []:
+                    motifs.setdefault(motif_sans_valeur(t), []).append(qui)
     lignes_audit, alertes = 0, []
     for fam, nom in (("poteaux", "Poteau"), ("poutres", "Poutre"), ("semelles_isolees", "Semelle"), ("voiles", "Voile"),
                      ("dalles", "Dalle"), ("balcons", "Balcon"), ("planchers", "Plancher")):
@@ -1047,7 +1061,8 @@ def conclusion(inp: dict, bur: dict, date: str) -> str:
                    + ("toutes sont conformes.</p>" if not alertes else f"{len(alertes)} présentent un écart (voir ci-dessus).</p>"))
     if reserves:
         out.append('<div class="reserve"><b>Réserves.</b> Les éléments suivants ne sont pas vérifiés ; ils devront être '
-                   f"redimensionnés avant l'établissement des plans d'exécution : {esc(liste_noms(reserves, 20))}.</div>")
+                   f"redimensionnés avant l'établissement des plans d'exécution : {esc(liste_noms(reserves, 20))}."
+                   + "".join(f"<br>{esc(liste_noms(noms, 20))} : {esc(m)}." for m, noms in motifs.items()) + "</div>")
         out.append("<p>Sous réserve de la reprise de ces éléments, les autres éléments étudiés satisfont aux vérifications "
                    "présentées dans cette note.</p>")
     else:

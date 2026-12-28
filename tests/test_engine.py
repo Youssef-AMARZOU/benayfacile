@@ -9,6 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services")
 
 import engine_service as e  # noqa: E402
 from common import choisir_barres, section_bar  # noqa: E402
+from donnees import MATERIAUX  # noqa: E402
 
 
 # ---------- BAEL : flexion simple ----------
@@ -78,7 +79,7 @@ def test_poteau_lambda_hors_domaine():
 def test_poteau_flexion_composee_capacite():
     r = e.poteau_b84(30, 30, 3.0, 25, 500, 800)
     as_f = r["ferraillage"]["as_fournie_cm2"]
-    m = e.poteau_moment_capacity(30, 30, as_f, 25, 500, 800, moment_knm=25)
+    m = e.poteau_moment_capacity(30, 30, as_f, 25, 500, 800, moment_knm=25, cover_mm=30, bar_mm=r["ferraillage"]["diametre_mm"], cadre_mm=8)
     assert m["n_verification_kn"] == pytest.approx(800, abs=1.0)
     assert m["moment_capable_knm"] > 0
 
@@ -86,7 +87,8 @@ def test_poteau_flexion_composee_capacite():
 # ---------- Semelles ----------
 def test_semelle_isolee_equilibrium():
     from engine_service import SemelleInput, _dimensionner_semelle
-    inp = SemelleInput(ns_kn=1000, nu_kn=1500, a_poteau_cm=30, b_poteau_cm=30, sigma_sol_bar=2.0)
+    inp = SemelleInput(ns_kn=1000, nu_kn=1500, a_poteau_cm=30, b_poteau_cm=30, sigma_sol_bar=2.0,
+                       fc28_mpa=25, fe_mpa=500, cover_mm=50)
     r = _dimensionner_semelle(inp, "semelle isolée")
     # σ ≤ σsol (bar)
     assert r["sigma_max_bar"] <= 2.0 + 1e-6
@@ -183,24 +185,25 @@ def test_els_axe_neutre_section_rectangulaire():
 
 
 def test_poutre_dimensionnee_a_l_els_en_fissuration_prejudiciable():
-    r = e.poutre(e.PoutreInput(b_cm=25, h_cm=50, mu_knm=120, vu_kn=90, fissuration="prejudiciable"))
+    r = e.poutre(e.PoutreInput(b_cm=25, h_cm=50, mu_knm=120, vu_kn=90, ms_knm=80, fissuration="prejudiciable", fc28_mpa=25, fe_mpa=500, enrobage_mm=40))
     assert r["dimensionnement"] == "ELS (σst)"
     assert r["els"]["sigma_st_ok"] is True
     assert r["ferraillage"]["as_fournie_cm2"] >= 8.2          # ≈ Ms / (z σst,lim)
-    peu = e.poutre(e.PoutreInput(b_cm=25, h_cm=50, mu_knm=120, vu_kn=90, fissuration="peu_prejudiciable"))
+    peu = e.poutre(e.PoutreInput(b_cm=25, h_cm=50, mu_knm=120, vu_kn=90, ms_knm=80, fissuration="peu_prejudiciable", fc28_mpa=25, fe_mpa=500, enrobage_mm=40))
     assert peu["dimensionnement"] == "ELU" and peu["els"]["sigma_st_ok"] is True
 
 
 # ---------- flexion composée (régression : taux de 1e+20 quand la capacité est nulle) ----------
 def test_flexion_composee_capacite_nulle_signalee():
-    r = e.poteau(e.PoteauInput(a_cm=20, b_cm=20, lf_m=2.1, nu_kn=4000, mx_knm=25, my_knm=10))
+    r = e.poteau(e.PoteauInput(a_cm=20, b_cm=20, lf_m=2.1, nu_kn=4000, mx_knm=25, my_knm=10, fc28_mpa=25, fe_mpa=500, cover_mm=30))
     fc = r["flexion_composee"]
     assert fc["taux_utilisation_moment"] is None and fc["capacite_insuffisante"] is True
     lot = e.lot(e.LotInput(poteaux=[{"id": "P", "nom": "P", "a_cm": 20, "b_cm": 20, "lf_m": 2.1,
-                                       "nu_kn": 4000, "mx_knm": 25, "my_knm": 10}]))
+                                       "nu_kn": 4000, "mx_knm": 25, "my_knm": 10}], materiaux=MATERIAUX))
     assert any("aucun moment repris" in pb for pb in lot["poteaux"][0]["problemes"])
-    ok = e.poteau(e.PoteauInput(a_cm=30, b_cm=30, lf_m=3, nu_kn=950, mx_knm=25, my_knm=10))["flexion_composee"]
-    assert ok["taux_utilisation_moment"] == pytest.approx(0.741, abs=0.01) and ok["capacite_insuffisante"] is False
+    # d' = 30 + 8 + 4 = 42 mm, MRd = 43,94 kN·m par axe : (25 + 10) / 43,94 = 0,797
+    ok = e.poteau(e.PoteauInput(a_cm=30, b_cm=30, lf_m=3, nu_kn=950, mx_knm=25, my_knm=10, fc28_mpa=25, fe_mpa=500, cover_mm=30))["flexion_composee"]
+    assert ok["taux_utilisation_moment"] == pytest.approx(0.797, abs=0.002) and ok["capacite_insuffisante"] is False
 
 
 # ---------- aciers de poutre constructibles (régression : « 1 HA32 », « 3 HA32 » en 25 cm) ----------
@@ -217,7 +220,7 @@ def test_aciers_poutre_constructibles(as_requis):
 
 
 def test_poutre_ne_retient_jamais_une_seule_barre():
-    r = e.poutre(e.PoutreInput(b_cm=25, h_cm=50, mu_knm=93.2, vu_kn=60))
+    r = e.poutre(e.PoutreInput(b_cm=25, h_cm=50, mu_knm=93.2, vu_kn=60, ms_knm=93.2 / 1.5, fissuration="prejudiciable", fc28_mpa=25, fe_mpa=500, enrobage_mm=40))
     assert r["ferraillage"]["n"] >= 2 and r["ferraillage"]["diametre_mm"] <= 25
 
 

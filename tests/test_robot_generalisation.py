@@ -14,6 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services")
 
 import robot_ossature as ro  # noqa: E402
 from common import rang_niveau, trier_niveaux  # noqa: E402
+from donnees import MATERIAUX  # noqa: E402
 
 
 class Coll:
@@ -173,7 +174,7 @@ def test_chaine_complete_sur_le_modele_irregulier():
     o = ro.extraire_ossature_com(projet)
     for v in o["voiles"]:
         v.update(n_kn=300, m_knm=50, v_kn=40)            # efforts réduits des voiles : saisis par l'ingénieur
-    lot = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}))
+    lot = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
     assert lot["resume"]["erreur"] == 0
     doc, res = pf.dessiner_plans(lot, {"projet": "Irrégulier"}, {}, o["trame_x_m"], o["trame_y_m"], dalles=o["dalles"])
     assert res["niveaux_dessines"] == ["Sous-sol", "Étage 1", "Étage 2"]      # ordre des altitudes

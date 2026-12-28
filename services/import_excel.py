@@ -48,6 +48,7 @@ FEUILLES: Dict[str, List[Colonne]] = {
         ("mu_knm", "Mu ELU (kN.m)", True, True, ("mu", "m elu", "moment elu")),
         ("ms_knm", "Ms ELS (kN.m)", False, True, ("ms", "m els", "moment els")),
         ("vu_kn", "Vu ELU (kN)", False, True, ("vu", "v elu", "effort tranchant", "tranchant")),
+        ("m_appui_knm", "M sur appui ELU (kN.m)", False, True, ("m appui", "m sur appui", "moment sur appui")),
         ("categorie", "Catégorie (poutre, longrine, chaînage)", False, False, ("categorie", "nature", "type")),
     ],
     "semelles": [
@@ -72,6 +73,11 @@ FEUILLES: Dict[str, List[Colonne]] = {
         ("v_kn", "V ELU (kN)", False, True, ("v", "v elu", "effort tranchant")),
     ],
 }
+# Cas du projet qui ne sont pas couverts par les efforts saisis : signalés sur chaque élément concerné.
+for _colonnes in FEUILLES.values():
+    _colonnes.append(("cas_non_lus", "Cas non vérifiés (séparés par ;)", False, False, ("cas non verifies", "cas non lus")))
+# Efforts dont le signe a un sens : gardés tels que saisis.
+SIGNES = {"nu_kn", "ns_kn", "n_kn", "mx_knm", "my_knm", "m_knm", "v_kn", "m_appui_knm"}
 TITRES = {"poteaux": "Poteaux", "poutres": "Poutres", "semelles": "Semelles", "voiles": "Voiles"}
 TRAME = "Trame"
 
@@ -108,11 +114,14 @@ def creer_modele() -> bytes:
         ("", False),
         ("1. Remplissez une feuille par famille : Poteaux, Poutres, Semelles, Voiles (une ligne par élément).", False),
         ("2. Unités imposées : cm pour les sections, m pour les longueurs, kN et kN.m pour les efforts.", False),
-        ("3. Efforts de calcul : ELU (1,35 G + 1,5 Q) et ELS (G + Q), en valeur absolue, comme dans Robot.", False),
-        ("4. Colonnes en gras : obligatoires. Une ligne incomplète est importée puis signalée « Incomplet ».", False),
+        ("3. Efforts de calcul : ELU (1,35 G + 1,5 Q) et ELS (G + Q), avec leur signe ; N > 0 en compression.", False),
+        ("4. Colonnes en gras : obligatoires. Une ligne incomplète est importée puis signalée « Incomplet » ; un moment nul se saisit 0.", False),
         ("5. lf vide : 0,7 × hauteur d'étage (poteau encastré en pied, BAEL B.8.3,31).", False),
         ("6. Feuille Trame (facultative) : positions des files en mètres, pour le plan de fondation DXF.", False),
         ("7. Vous pouvez coller les tableaux de résultats de Robot : gardez les en-têtes de ce modèle.", False),
+        ("8. Plusieurs combinaisons : ajoutez une feuille « Combinaisons » avec les colonnes Famille, Nom, Niveau, Combinaison, "
+         "Type (ELU ou ELS), N, Mx, My ; une ligne par combinaison d'un poteau ou d'une semelle, efforts simultanés.", False),
+        ("9. Semelles : Ns, Mx et My de la même combinaison ELS (contrôle du sol).", False),
         ("", False),
         ("Exemple de poteau : Nom P B2, Niveau RDC, Axe B2, a 40, b 40, Hauteur 3, Nu 1711, Ns 1245, Mx 51, My 26", False),
         ("Exemple de poutre : Nom Pt A1-A2, Niveau RDC, b 25, h 50, Portée 6, Mu 120, Ms 87, Vu 90", False),
@@ -131,7 +140,7 @@ def creer_modele() -> bytes:
             c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
             lettre = c.column_letter
             ws.column_dimensions[lettre].width = max(12, len(entete) + 3)
-            if nombre:   # garde-fou à la saisie : nombre ≥ 0
+            if nombre and colonnes[j - 1][0] not in SIGNES:   # garde-fou à la saisie : nombre ≥ 0
                 dv = DataValidation(type="decimal", operator="greaterThanOrEqual", formula1="0", allow_blank=True,
                                     showErrorMessage=True, errorTitle="Valeur invalide",
                                     error="Saisissez un nombre positif, dans l'unité de la colonne.")
@@ -177,6 +186,68 @@ def _correspondances(entetes: List[str], colonnes: List[Colonne]) -> Dict[int, C
     return carte
 
 
+# Feuille facultative : une ligne par combinaison, N, Mx et My de la même combinaison.
+COMBINAISONS = [("famille", ("famille",)), ("nom", ("nom", "element", "repere")), ("niveau", ("niveau", "etage")),
+                ("combinaison", ("combinaison", "cas")), ("type", ("type",)),
+                ("n_kn", ("n",)), ("mx_knm", ("mx",)), ("my_knm", ("my",))]
+
+
+def lire_combinaisons(wb, oss: Dict[str, list], remarques: List[str]) -> None:
+    """Range chaque ligne de la feuille « Combinaisons » avec son poteau ou sa semelle. Une ligne inutilisable est
+    signalée, et l'élément qu'elle vise reste « à revoir » (cas non vérifié)."""
+    for cle in ("poteaux", "semelles"):
+        for el in oss[cle]:
+            el["combinaisons"] = []
+    ws = next((w for w in wb.worksheets if _norme(w.title) == "combinaisons"), None)
+    lignes = list(ws.iter_rows(values_only=True)) if ws is not None else []
+    if not lignes:
+        return
+    entetes = [_norme(e) for e in lignes[0]]
+    carte = {k: next((j for j, e in enumerate(entetes) if e in alias), None) for k, alias in COMBINAISONS}
+    absentes = [k for k, j in carte.items() if j is None and k != "niveau"]
+    if absentes:
+        remarques.append(f"{ws.title} : colonne(s) absente(s) : {', '.join(absentes)} ; aucune combinaison lue.")
+        for el in oss["poteaux"] + oss["semelles"]:
+            el["cas_non_lus"].append(f"feuille {ws.title}")
+        return
+    for i, ligne in enumerate(lignes[1:], start=2):
+        if not any(v not in (None, "") for v in ligne):
+            continue
+        v = {k: (ligne[j] if j is not None and j < len(ligne) else None) for k, j in carte.items()}
+        famille = {"poteau": "poteaux", "semelle": "semelles"}.get(_norme(v["famille"]).rstrip("xs"))
+        nom_comb = str(v["combinaison"] or "").strip() or f"ligne {i}"
+        cibles = [el for el in oss.get(famille, []) if _norme(el["nom"]) == _norme(v["nom"])
+                  and (not _norme(v["niveau"]) or _norme(el.get("niveau")) == _norme(v["niveau"]))]
+        if not cibles:
+            remarques.append(f"{ws.title}, ligne {i} : élément « {v['nom']} » introuvable dans les poteaux et semelles ; "
+                             f"combinaison {nom_comb} non vérifiée.")
+            continue
+        motif = None
+        typ = str(v["type"] or "").strip().upper()
+        try:
+            n, mx, my = (_nombre(v[k]) for k in ("n_kn", "mx_knm", "my_knm"))
+        except (TypeError, ValueError):
+            n = mx = my = None
+        if len(cibles) > 1:
+            motif = f"plusieurs éléments « {v['nom']} », précisez le niveau"
+        elif typ not in ("ELU", "ELS"):
+            motif = f"type « {v['type']} » non traité (ELU ou ELS)"
+        elif None in (n, mx, my):
+            motif = "N, Mx ou My absent ou illisible (un moment nul se saisit 0)"
+        if motif:
+            remarques.append(f"{ws.title}, ligne {i} : {motif} ; combinaison {nom_comb} non vérifiée.")
+            for el in cibles:
+                el["cas_non_lus"].append(nom_comb)
+            continue
+        cibles[0]["combinaisons"].append({"nom": nom_comb, "type": typ, "position": None, "n_kn": n, "mx_knm": mx, "my_knm": my})
+    # moments de la ligne principale laissés vides : repris de la combinaison de même effort normal, sinon ils restent vides
+    for cle, typ, champ in (("poteaux", "ELU", "nu_kn"), ("semelles", "ELS", "ns_kn")):
+        for el in oss[cle]:
+            meme = [c for c in el["combinaisons"] if c["type"] == typ and c["n_kn"] == el.get(champ)]
+            if el.get("mx_knm") is None and el.get("my_knm") is None and len(meme) == 1:
+                el.update(mx_knm=meme[0]["mx_knm"], my_knm=meme[0]["my_knm"])
+
+
 def lire_classeur(octets: bytes) -> dict:
     try:
         wb = load_workbook(io.BytesIO(octets), data_only=True, read_only=True)
@@ -208,22 +279,18 @@ def lire_classeur(octets: bytes) -> dict:
                     except (TypeError, ValueError):
                         remarques.append(f"{ws.title}, ligne {i} : « {entete} » n'est pas un nombre ({v!r}).")
                         el[k] = None
-                    if el[k] is not None and el[k] < 0 and k != "ns_fut_m":   # une cote peut être négative
-                        el[k] = abs(el[k])     # efforts en valeur absolue, comme la lecture Robot
+                    if k == "vu_kn" and el[k] is not None:
+                        el[k] = abs(el[k])     # poutre : les cadres sont les mêmes pour les deux sens de V
                 else:
                     el[k] = None if v is None else str(v).strip() or None
             nom = el.get("nom") or f"{TITRES[cle][:-1]} ligne {i}"
             el["nom"] = nom
             el["id"] = f"X-{cle}-{i}"
+            el["cas_non_lus"] = [c.strip() for c in re.split(r"[;\n]", el.get("cas_non_lus") or "") if c.strip()]
             # valeurs par défaut documentées dans « Lisez-moi »
             if cle == "poteaux":
                 if el.get("lf_m") is None and el.get("hauteur_m"):
                     el["lf_m"] = round(COEF_LF * el["hauteur_m"], 2)
-                el["mx_knm"] = el.get("mx_knm") or 0.0
-                el["my_knm"] = el.get("my_knm") or 0.0
-            if cle == "semelles":
-                el["mx_knm"] = el.get("mx_knm") or 0.0
-                el["my_knm"] = el.get("my_knm") or 0.0
             if cle == "poutres":
                 texte = el.pop("categorie", None)
                 if texte:
@@ -240,9 +307,9 @@ def lire_classeur(octets: bytes) -> dict:
                     el["fut"] = {"z_bas_m": None, "z_haut_m": z, "hauteur_m": None, "modelise": False,
                                  "a_cm": el.get("a_poteau_cm"), "b_cm": el.get("b_poteau_cm"),
                                  "source": "niveau supérieur du fût saisi dans le classeur"}
-            if cle == "voiles" and el.get("hauteur_m") is None:
-                el["hauteur_m"] = 3.0
             oss[cle].append(el)
+
+    lire_combinaisons(wb, oss, remarques)
 
     trame_x: List[float] = []
     trame_y: List[float] = []
@@ -281,7 +348,7 @@ def lire_classeur(octets: bytes) -> dict:
         "niveaux": niveaux_vus or [nom_niveau(0)],
         "trame_x_m": sorted(set(trame_x)), "trame_y_m": sorted(set(trame_y)),
         "source": "excel", "remarques": remarques,
-        "hypotheses": ["Données saisies dans le classeur importé ; efforts pris en valeur absolue.",
+        "hypotheses": ["Données saisies dans le classeur importé ; efforts pris avec leur signe.",
                        "lf = 0,7 × hauteur d'étage quand la colonne lf est vide."],
         "resume": {k: len(oss[k]) for k in ("poteaux", "poutres", "semelles", "voiles")},
     })

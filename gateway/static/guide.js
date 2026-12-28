@@ -18,7 +18,7 @@ const AIDE = {
   'pt-h': "Hauteur totale. Pré-dimensionnement courant : portée / 12 à portée / 10.",
   'pt-mu': "Moment fléchissant maximal en travée, à l'ELU.",
   'pt-vu': "Effort tranchant maximal à l'ELU, près de l'appui.",
-  'pt-ms': "Moment de service (ELS). Laissé vide, il est pris égal à Mu / 1,5.",
+  'pt-ms': "Moment de service (ELS). Obligatoire : lu dans Robot (combinaison G + Q), il n'est pas déduit de Mu.",
   'd-lx': "Petite portée du panneau, entre nus des poutres ou voiles qui le portent.",
   'd-ly': "Grande portée du panneau. Si lx/ly < 0,4, la dalle ne porte que dans le sens lx.",
   'd-h': "Épaisseur. Pré-dimensionnement courant : lx/40 à lx/35 (panneau continu), lx/30 (isolé), 16 cm au moins entre logements.",
@@ -42,7 +42,7 @@ const AIDE = {
   'ba-hh': "Poussée horizontale des personnes sur la main courante (à prendre selon l'usage).",
   fis: "Préjudiciable pour les éléments exposés aux intempéries ; très préjudiciable en milieu agressif (bord de mer, sol).",
   ns: "Effort normal de service transmis par le poteau (G + Q).",
-  nu: "Effort normal ELU. Laissé vide, 1,5 × Ns est utilisé.",
+  nu: "Effort normal ELU (1,35 G + 1,5 Q). Obligatoire : il n'est pas déduit de Ns.",
   a: "Dimension du poteau (ou épaisseur du voile) posé sur la semelle.",
   b: "Autre dimension du poteau posé sur la semelle.",
   sig: "Contrainte admissible du sol, donnée par l'étude géotechnique. Ordre de grandeur : 1,5 à 3 bar.",
@@ -83,7 +83,7 @@ const GLOSSAIRE = {
   'Nu,lim': "Effort maximal que le poteau peut reprendre avec les aciers choisis.",
   'Rapport Nu/Nu,lim': "Part de la capacité utilisée : doit rester inférieure ou égale à 1.",
   'As calc.': "Section d'acier nécessaire.",
-  'MRd (flexion composée)': "Moment que la section peut reprendre sous l'effort normal Nu.",
+  'MRd (flexion composée)': "Moments que la section peut reprendre sous l'effort normal Nu, sur chaque axe.",
   'Taux util. moment': "Part de la capacité en flexion utilisée : doit rester inférieure ou égale à 1.",
   'μ': "Moment réduit. Au-delà de μlim, il faudrait des aciers comprimés.",
   'μlim': "Limite au-delà de laquelle la section a besoin d'aciers comprimés.",
@@ -111,11 +111,20 @@ const CONSEILS = [
   [/Nu\/Nu,lim/, "Augmentez la section du poteau ou fc28."],
   [/5 % B/, "Agrandissez la section du poteau : l'acier nécessaire dépasse 5 % du béton."],
   [/λ > 70/, "Réduisez la longueur de flambement ou augmentez la section."],
+  [/ne tient pas compte du moment/, "Justifiez le ferraillage en flexion composée à part ; l'élément reste hors des plans d'ici là."],
+  [/flexion déviée/, "Vérifiez la section sous Mx et My simultanés."],
+  [/ne tiennent pas compte de l'effort tranchant/, "Justifiez les aciers horizontaux sous V à part ; le voile reste hors des plans d'ici là."],
+  [/moment sur appui/, "Dimensionnez les aciers supérieurs sur appui à part ; la poutre reste hors des plans d'ici là."],
+  [/cas de charge non vérifiés/, "Vérifiez l'élément sous ces cas (séisme, vent, accidentel) avant exécution."],
+  [/σmax/, "Agrandissez la semelle ou vérifiez la contrainte admissible du sol."],
   [/flexion composée/, "Augmentez la section ou réduisez l'excentricité de la charge."],
   [/σst ELS/, "Augmentez la hauteur de la poutre ou la section d'acier."],
   [/τu/, "Augmentez la largeur ou la hauteur de la section."],
   [/aciers comprimés/, "Augmentez la hauteur de la poutre pour éviter les aciers comprimés."],
   [/poinçonnement/, "Augmentez l'épaisseur H de la semelle ou fc28."],
+  [/^soulèvement/, "L'élément est tendu sous cette combinaison : justifiez l'ancrage ou le lestage à part."],
+  [/orientation du poteau/, "Vérifiez dans Robot le sens du grand côté du poteau en plan ; l'élément reste hors des plans d'ici là."],
+  [/signe de N/, "Vérifiez dans Robot qu'un poteau comprimé a bien un effort FX positif."],
   [/traction sous la semelle/, "Agrandissez la semelle ou recentrez la charge."],
   [/0,6 fc28/, "Augmentez l'épaisseur du voile ou fc28."],
   [/donnée manquante/, "Complétez la donnée dans Robot (ou dans le modèle), puis relancez le calcul."],
@@ -134,40 +143,31 @@ function boiteVerdict(ok, phrase, actions = []) {
 }
 const fmt = (v, n = 0) => (typeof v === 'number' ? v.toLocaleString('fr-FR', { maximumFractionDigits: n }) : v);
 
+/* Verdict d'un élément : le statut et les raisons viennent du moteur, l'écran ne refait aucun contrôle. */
+function verdictElement(r, phrase) {
+  const raisons = (r.problemes || []).map(pb => `<p class="probleme">${esc(pb)}${conseil(pb) ? ` <span class="conseil">${esc(conseil(pb))}</span>` : ''}</p>`).join('');
+  const ok = r.statut === 'verifie';
+  return `<div class="guide-verdict ${ok ? 'ok' : 'ko'}">
+    <strong>${ok ? 'Vérifié' : 'Non vérifié'}</strong> <span>${phrase}</span>${raisons}</div>`;
+}
+
 const VERDICTS = {
   poteau(r) {
-    const tm = r.flexion_composee?.taux_utilisation_moment;
-    const pb = [];
-    if ((r.nu_rapport ?? 0) > 1) pb.push("Augmentez la section ou fc28.");
-    if (r.warn) pb.push("Agrandissez la section : l'acier nécessaire dépasse 5 % du béton.");
-    if (r.applicable_b841 === false) pb.push("Réduisez la longueur de flambement ou augmentez la section.");
-    if (r.flexion_composee?.capacite_insuffisante) pb.push("Augmentez la section : sous cet effort normal, elle ne reprend plus aucun moment.");
-    else if (typeof tm === 'number' && tm > 1) pb.push("Augmentez la section ou réduisez les moments.");
     const pct = r.nu_rapport != null ? Math.round(r.nu_rapport * 100) : null;
-    return boiteVerdict(!pb.length,
-      `Le poteau reçoit ${fmt(r.nu_kn)} kN pour une capacité de ${fmt(r.nu_lim_kn_avec_as_fournie)} kN${pct != null ? ` (${pct} % utilisés)` : ''}. Ferraillage : ${r.ferraillage?.choix || '—'}.`, pb);
+    return verdictElement(r,
+      `Le poteau reçoit ${fmt(r.nu_kn)} kN pour une capacité de ${fmt(r.nu_lim_kn_avec_as_fournie)} kN${pct != null ? ` (${pct} % utilisés)` : ''}. Ferraillage : ${r.ferraillage?.choix || '—'}.`);
   },
   poutre(r) {
-    const pb = [];
-    if (r.els && !r.els.sigma_st_ok) pb.push("Augmentez la hauteur ou la section d'acier (contrainte de service de l'acier dépassée).");
-    if (r.effort_tranchant && !r.effort_tranchant.tau_u_ok) pb.push("Augmentez la largeur ou la hauteur (cisaillement trop élevé).");
-    if (r.mode && r.mode !== 'simple') pb.push("Augmentez la hauteur pour éviter les aciers comprimés.");
-    return boiteVerdict(!pb.length,
-      `Aciers en partie basse : ${r.ferraillage?.choix || '—'}. Cadres : ${fmt(r.effort_tranchant?.at_cm2_par_m, 2)} cm² par mètre.`, pb);
+    return verdictElement(r,
+      `Aciers en partie basse : ${r.ferraillage?.choix || '—'}. Cadres : ${fmt(r.effort_tranchant?.at_cm2_par_m, 2)} cm² par mètre.`);
   },
   semelle(r) {
-    const pb = [];
-    if (!r.poinconnement?.ok) pb.push("Augmentez l'épaisseur H ou fc28 (poinçonnement).");
-    if (r.sigma_min_bar < 0) pb.push("Agrandissez la semelle ou recentrez la charge (soulèvement).");
-    return boiteVerdict(!pb.length,
-      `Semelle de ${fmt(r.A_m, 2)} × ${fmt(r.B_m, 2)} m, épaisseur ${fmt(r.H_m, 2)} m. Nappe X : ${r.acier_x}, nappe Y : ${r.acier_y}.`, pb);
+    return verdictElement(r,
+      `Semelle de ${fmt(r.A_m, 2)} × ${fmt(r.B_m, 2)} m, épaisseur ${fmt(r.H_m, 2)} m. Nappe X : ${r.acier_x}, nappe Y : ${r.acier_y}.`);
   },
   voile(r) {
-    const pb = [];
-    if (!r.compression_ok) pb.push("Augmentez l'épaisseur ou fc28 (compression trop élevée).");
-    if (!r.tau_ok) pb.push("Augmentez l'épaisseur (cisaillement trop élevé).");
-    return boiteVerdict(!pb.length,
-      `Compression maximale ${fmt(r.sigma_max_mpa, 2)} MPa${r.as_rive_cm2 ? `, aciers de rive ${fmt(r.as_rive_cm2, 2)} cm²` : ''}.`, pb);
+    return verdictElement(r,
+      `Compression maximale ${fmt(r.sigma_max_mpa, 2)} MPa${r.as_rive_cm2 ? `, aciers de rive ${fmt(r.as_rive_cm2, 2)} cm²` : ''}.`);
   },
   dalle(r) {
     const pb = (r.remarques || []).filter(x => !/élancée/.test(x)).map(x => x.replace(/^[a-z_]+ : /, ''));

@@ -54,6 +54,13 @@ def choisir_barres(as_requis_cm2: float, d_max_mm: float = 32.0, n_max: int = 16
     return cand
 
 
+def diametre_cadre_poteau(d_long_mm) -> int:
+    """Diamètre des cadres d'un poteau : celui du plan de ferraillage, repris par la vérification du moment."""
+    if not d_long_mm:
+        raise DonneeManquante("Poteau : donnée manquante (diamètre des cadres : barres longitudinales inconnues)")
+    return 8 if d_long_mm <= 20 else 10
+
+
 def audit_ligne(libelle: str, calcul: float, declare: float, tolerance: float = 0.01) -> dict:
     """Audit arithmétique : compare un calcul refait à une valeur déclarée."""
     ok = abs(calcul - declare) <= tolerance
@@ -147,6 +154,8 @@ def cote_niveau(z, ascii_seul: bool = False) -> str:
 # des fondations) ou un « chaînage » (ne porte pas de plancher : sous un mur, en rive…). Un tronçon
 # de poteau sous le plancher bas, entre la semelle et ce plancher, est un « fût » (amorce de poteau).
 
+NOMS_FAMILLE = {"poteaux": "Poteau", "poutres": "Poutre", "semelles": "Semelle", "voiles": "Voile", "dalles": "Dalle"}
+
 CATEGORIES_POUTRE = {
     "poutre": {"prefixe": "Pt", "libelle": "Poutre", "pluriel": "Poutres"},
     "longrine": {"prefixe": "L", "libelle": "Longrine", "pluriel": "Longrines"},
@@ -211,6 +220,18 @@ def dans_polygone(x: float, y: float, contour, tol: float = 0.05) -> bool:
         if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
             dedans = not dedans
     return dedans
+
+
+class DonneeManquante(ValueError):
+    """Une donnée nécessaire au livrable n'a pas été fournie : on le dit, on ne la suppose pas."""
+
+
+def exiger_donnee(entree: dict, cle: str, nom: str) -> float:
+    """Valeur de `cle` ; absente, elle est nommée avec son élément (0 saisi reste une valeur)."""
+    v = (entree or {}).get(cle)
+    if v is None:
+        raise DonneeManquante(f"{nom} : donnée manquante ({cle})")
+    return v
 
 
 def aire_polygone(contour) -> float:
