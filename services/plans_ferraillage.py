@@ -39,7 +39,7 @@ import ezdxf
 from ezdxf.enums import TextEntityAlignment
 from ezdxf.units import MM
 
-from common import (CATEGORIES_POUTRE, ROLES_POTEAU, cote_niveau, indice_file, lettre_file,  # noqa: F401
+from common import (CATEGORIES_POUTRE, ROLES_POTEAU, cote_niveau, exiger_donnee, indice_file, lettre_file,  # noqa: F401
                     rang_niveau, trier_niveaux)
 
 # ───────────────────────── aciers ─────────────────────────
@@ -99,14 +99,14 @@ def _pos(rep: str, designation: str, d: int, nb: int, l_m: float) -> dict:
 
 def _cle_poteau(l):
     e, r = l["entree"], l["resultat"]
-    return (e["a_cm"], e["b_cm"], round(e.get("hauteur_m") or 3.0, 2), _barres(r.get("ferraillage")))
+    return (e["a_cm"], e["b_cm"], round(exiger_donnee(e, "hauteur_m", l["nom"]), 2), _barres(r.get("ferraillage")))
 
 
 def _cle_poutre(l):
     e, r = l["entree"], l["resultat"]
-    cad = cadres_poutre(e["b_cm"], e["h_cm"], e.get("portee_m") or 5.0, r.get("d_m") or e["h_cm"] / 100 * 0.9,
+    cad = cadres_poutre(e["b_cm"], e["h_cm"], exiger_donnee(e, "portee_m", l["nom"]), r["d_m"],
                         (_barres(r.get("ferraillage")) or (0, 12))[1], (r.get("effort_tranchant") or {}).get("at_cm2_par_m"))
-    return (e["b_cm"], e["h_cm"], round(e.get("portee_m") or 5.0, 2), _barres(r.get("ferraillage")), cad["st_courant_m"])
+    return (e["b_cm"], e["h_cm"], round(exiger_donnee(e, "portee_m", l["nom"]), 2), _barres(r.get("ferraillage")), cad["st_courant_m"])
 
 
 def _cle_semelle(l):
@@ -117,7 +117,7 @@ def _cle_semelle(l):
 
 def _cle_voile(l):
     e, r = l["entree"], l["resultat"]
-    return (e["longueur_m"], e["ep_cm"], round(e.get("hauteur_m") or 3.0, 2), r.get("as_vert_par_m_cm2"),
+    return (e["longueur_m"], e["ep_cm"], round(exiger_donnee(e, "hauteur_m", l["nom"]), 2), r.get("as_vert_par_m_cm2"),
             r.get("as_horiz_par_m_cm2"), _barres(r.get("rive")))
 
 
@@ -182,8 +182,8 @@ def positions_type(fam: str, t: dict, mat: dict, poteaux_rdc: Dict[str, dict]) -
     e, r = l["entree"], l["resultat"]
     if fam == "poteaux":
         n, d = _barres(r["ferraillage"])
-        h = e.get("hauteur_m") or 3.0
-        c = mat.get("enrobage_poteau_mm", 30) / 1000.0
+        h = exiger_donnee(e, "hauteur_m", l["nom"])
+        c = exiger_donnee(mat, "enrobage_poteau_mm", "Matériaux") / 1000.0
         cad = cadres_poteau(e["a_cm"], e["b_cm"], h, d)
         t_ = cad["diametre_mm"]
         lcad = 2 * ((e["a_cm"] / 100 - 2 * c) + (e["b_cm"] / 100 - 2 * c)) + 2 * 10 * t_ / 1000
@@ -192,9 +192,9 @@ def positions_type(fam: str, t: dict, mat: dict, poteaux_rdc: Dict[str, dict]) -
                 _pos("2", f"Cadres e = {cad['st_critique_m'] * 100:.0f} / {cad['st_courant_m'] * 100:.0f} cm", t_, cad["nombre"], lcad)]
     if fam == "poutres":
         n, d = _barres(r["ferraillage"])
-        L = e.get("portee_m") or 5.0
-        c = mat.get("enrobage_poutre_mm", 40) / 1000.0
-        d_utile = r.get("d_m") or e["h_cm"] / 100 * 0.9
+        L = exiger_donnee(e, "portee_m", l["nom"])
+        c = exiger_donnee(mat, "enrobage_poutre_mm", "Matériaux") / 1000.0
+        d_utile = r["d_m"]
         cad = cadres_poutre(e["b_cm"], e["h_cm"], L, d_utile, d, (r.get("effort_tranchant") or {}).get("at_cm2_par_m"))
         n_sup = 3 if e["b_cm"] > 30 else 2
         tc = cad["diametre_mm"]
@@ -206,7 +206,7 @@ def positions_type(fam: str, t: dict, mat: dict, poteaux_rdc: Dict[str, dict]) -
     if fam == "semelles":
         nx, dx = _barres(r["choix_x"])
         ny, dy = _barres(r["choix_y"])
-        c = mat.get("enrobage_semelle_mm", 50) / 1000.0
+        c = exiger_donnee(mat, "enrobage_semelle_mm", "Matériaux") / 1000.0
         pos = [_pos("1", "Nappe inférieure X (crochets 10 Ø)", dx, nx, r["A_m"] - 2 * c + 2 * 10 * dx / 1000),
                _pos("2", "Nappe inférieure Y (crochets 10 Ø)", dy, ny, r["B_m"] - 2 * c + 2 * 10 * dy / 1000)]
         pot = poteaux_rdc.get(l.get("axe") or "")
@@ -218,7 +218,7 @@ def positions_type(fam: str, t: dict, mat: dict, poteaux_rdc: Dict[str, dict]) -
         return pos
     if fam == "voiles":
         L, ep = e["longueur_m"], e["ep_cm"] / 100.0
-        h = e.get("hauteur_m") or 3.0
+        h = exiger_donnee(e, "hauteur_m", l["nom"])
         c = 0.03
         smax = min(0.30, 1.5 * ep)
         s_v = _arr(min(section_cm2(10) / max((r.get("as_vert_par_m_cm2") or 1) / 2, 1e-6), smax))
@@ -548,7 +548,7 @@ def coupe_poteau(D: Dessin, ox, oy, t: dict, mat: dict, k: float):
     """Coupe d'un poteau vérifié (coin bas-gauche ox, oy ; k mm de feuille par mètre) : béton, cadre, barres."""
     e, r = t["rep"]["entree"], t["rep"]["resultat"]
     a, b = e["a_cm"] / 100 * k, e["b_cm"] / 100 * k
-    c = mat.get("enrobage_poteau_mm", 30) / 1000 * k
+    c = exiger_donnee(mat, "enrobage_poteau_mm", "Matériaux") / 1000 * k
     n, d = _barres(r["ferraillage"])
     cr = k / 100                                         # crochet à l'échelle
     D.rect(ox, oy, a, b, "COFFRAGE", 50)
@@ -586,11 +586,11 @@ def vue_poteau(D: Dessin, x, y, t: dict, mat: dict):
 
 def vue_poutre(D: Dessin, x, y, t: dict, mat: dict):
     e, r = t["rep"]["entree"], t["rep"]["resultat"]
-    L = e.get("portee_m") or 5.0
+    L = exiger_donnee(e, "portee_m", t["rep"]["nom"])
     k = 20.0                                              # élévation 1:50
     hb = e["h_cm"] / 100 * k
     lw = L * k
-    c = mat.get("enrobage_poutre_mm", 40) / 1000 * k
+    c = exiger_donnee(mat, "enrobage_poutre_mm", "Matériaux") / 1000 * k
     n, d = _barres(r["ferraillage"])
     n_sup, d_sup = t["montage"]
     cad = t["cadres"]
@@ -616,7 +616,7 @@ def vue_poutre(D: Dessin, x, y, t: dict, mat: dict):
     D.texte(f"{n_sup} HA{d_sup} (montage)", ox + lw / 2, oy + hb + 9, 2.4, TextEntityAlignment.BOTTOM_CENTER, "ACIER_LONG")
     # coupe 1:20
     ks = 50.0
-    bs, hs, cs = e["b_cm"] / 100 * ks, e["h_cm"] / 100 * ks, mat.get("enrobage_poutre_mm", 40) / 1000 * ks
+    bs, hs, cs = e["b_cm"] / 100 * ks, e["h_cm"] / 100 * ks, exiger_donnee(mat, "enrobage_poutre_mm", "Matériaux") / 1000 * ks
     sx, sy = ox + lw + 22, oy + hb / 2 - hs / 2
     D.rect(sx, sy, bs, hs, "COFFRAGE", 50)
     D.rect(sx + cs, sy + cs, bs - 2 * cs, hs - 2 * cs, "CADRES", 35)
@@ -639,10 +639,10 @@ def vue_semelle(D: Dessin, x, y, t: dict, mat: dict):
     e, r = t["rep"]["entree"], t["rep"]["resultat"]
     k = 40.0                                              # 1:25
     A, B, H = r["A_m"] * k, r["B_m"] * k, r["H_m"] * k
-    c = mat.get("enrobage_semelle_mm", 50) / 1000 * k
+    c = exiger_donnee(mat, "enrobage_semelle_mm", "Matériaux") / 1000 * k
     nx, dx = _barres(r["choix_x"])
     ny, dy = _barres(r["choix_y"])
-    a, b = (e.get("a_poteau_cm") or 30) / 100 * k, (e.get("b_poteau_cm") or 30) / 100 * k
+    a, b = (exiger_donnee(e, x, t["rep"]["nom"]) / 100 * k for x in ("a_poteau_cm", "b_poteau_cm"))
     # vue en plan
     ox, oy = x + 18, y - 18 - B
     D.rect(ox, oy, A, B, "COFFRAGE", 50)
@@ -687,7 +687,7 @@ def vue_semelle(D: Dessin, x, y, t: dict, mat: dict):
 
 def vue_voile(D: Dessin, x, y, t: dict, mat: dict):
     e = t["rep"]["entree"]
-    L, h = e["longueur_m"], e.get("hauteur_m") or 3.0
+    L, h = e["longueur_m"], exiger_donnee(e, "hauteur_m", t["rep"]["nom"])
     k = 20.0                                              # 1:50
     lw, hw = L * k, h * k
     s_v, s_h = t["espacements"]
@@ -1351,10 +1351,10 @@ def vue_coupe_dallage(D: Dessin, x: float, y: float, lignes: List[dict], codes: 
     e, r = l0["entree"], l0.get("resultat") or {}
     k = 100.0                                                  # 1:10
     h = e["h_cm"] / 100.0
-    lx = e.get("lx_m") or 2.0
+    lx = exiger_donnee(e, "lx_m", l0["nom"])
     Lv = min(lx, 2.0)                                          # longueur de dalle représentée (coupure au-delà)
     rr = r.get("resultats") or {}
-    c = (h - rr["x_travee"]["d_m"] - 0.005) if rr else mat.get("enrobage_semelle_mm", 50) / 1000.0
+    c = (h - rr["x_travee"]["d_m"] - 0.005) if rr else exiger_donnee(mat, "enrobage_semelle_mm", "Matériaux") / 1000.0
     lg = _longrine_de_rive(lot, _boite(e), codes)
     xs, yt = x + 60, y - 45                                    # nu de l'appui, dessus de la dalle
     xe = xs + Lv * k
@@ -1365,7 +1365,7 @@ def vue_coupe_dallage(D: Dessin, x: float, y: float, lignes: List[dict], codes: 
     if lg:
         b_, h_ = lg["b"] / 100 * k, lg["h"] / 100 * k
         D.rect(xs - b_, yt - h_, b_, h_, "COFFRAGE", 50)
-        cl = mat.get("enrobage_poutre_mm", 40) / 1000 * k
+        cl = exiger_donnee(mat, "enrobage_poutre_mm", "Matériaux") / 1000 * k
         D.rect(xs - b_ + cl, yt - h_ + cl, b_ - 2 * cl, h_ - 2 * cl, "CADRES", 25)
         for px in (xs - b_ + cl + 1.2, xs - cl - 1.2):
             for py in (yt - h_ + cl + 1.2, yt - cl - 1.2):

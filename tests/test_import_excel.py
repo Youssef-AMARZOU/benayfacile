@@ -12,6 +12,7 @@ import engine_service as e  # noqa: E402
 import import_excel as ix  # noqa: E402
 import plans_ferraillage as pf  # noqa: E402
 import robot_ossature as ro  # noqa: E402
+from donnees import MATERIAUX  # noqa: E402
 
 
 def remplir(oss: dict, trame=True) -> bytes:
@@ -31,7 +32,7 @@ def remplir(oss: dict, trame=True) -> bytes:
 
 
 def lot(oss):
-    return e.lot(e.LotInput(**{k: oss[k] for k in ("poteaux", "poutres", "semelles", "voiles")}))
+    return e.lot(e.LotInput(**{k: oss[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
 
 
 def test_modele_vierge():

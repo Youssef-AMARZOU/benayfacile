@@ -14,6 +14,7 @@ import engine_service as e  # noqa: E402
 import note_docx as nd  # noqa: E402
 import report_service as rs  # noqa: E402
 import robot_ossature as ro  # noqa: E402
+from donnees import MATERIAUX  # noqa: E402
 
 
 def _norm(t):
@@ -22,7 +23,7 @@ def _norm(t):
 
 def _note(**kw):
     o = ro.ossature_simulation()
-    lot = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}))
+    lot = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
     pot = [dict(l["resultat"], nom=l["nom"], niveau=l["niveau"], nu_kn=l["entree"]["nu_kn"]) for l in lot["poteaux"][:4]]
     data = dict(projet="Immeuble R+4 — Casablanca", client="SARL Exemple", site="Casablanca", lot=lot, poteaux=pot,
                 bureau={"nom": "BET Exemple", "ingenieur": "Ingénieur"})

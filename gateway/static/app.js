@@ -450,7 +450,8 @@ const STATUTS = { verifie: 'Vérifié', a_revoir: 'À revoir', incomplet: 'Incom
 function dim(a, b) { return a != null && b != null ? `${a} × ${b}` : null; }
 
 const envoyes = new WeakSet();   // éléments de la synthèse issus du calcul de tout le modèle
-const CH_PROJET = { fc28_mpa: 'rb-fc', fe_mpa: 'rb-fe', sigma_sol_bar: 'rb-sol' };
+const CH_PROJET = { fc28_mpa: 'rb-fc', fe_mpa: 'rb-fe', sigma_sol_bar: 'rb-sol',
+  enrobage_poteau_mm: 'rb-enr-pot', enrobage_poutre_mm: 'rb-enr-ptr', enrobage_semelle_mm: 'rb-enr-sem' };
 function phraseBilan(s) {
   const autres = s.incomplet + s.erreur;
   return `${s.total} éléments calculés : ${s.verifie} vérifiés, ${s.a_revoir} à revoir${autres ? `, ${autres} incomplets` : ''}.`;
@@ -485,6 +486,8 @@ function tabProjet() {
     <h2>Matériaux et sol</h2>
     ${row2(field('rb-fc', "fc28 (MPa)", 25), field('rb-fe', "fe (MPa)", 500))}
     ${row2(field('rb-sol', "σsol admissible (bar)", '', 'number', 'any', 2.0), select('rb-fis', "Fissuration", fissOpts, 'prejudiciable'))}
+    ${row2(field('rb-enr-pot', "Enrobage des poteaux (mm)", 30), field('rb-enr-ptr', "Enrobage des poutres (mm)", 40))}
+    ${field('rb-enr-sem', "Enrobage des semelles (mm)", 50)}
     <div class="actions">
       <button class="btn gold" id="rb-calc" disabled>Calculer tout le modèle</button>
       <button class="btn ghost small" id="rb-add" disabled>Envoyer à la synthèse</button>
@@ -605,10 +608,11 @@ function tabProjet() {
         const modele = vue.modele, o = modele?.ossature; if (!o) return;
         const resEl = $('rb-res'); spinner(resEl);
         try {
-          exiger(CH_PROJET, ['sigma_sol_bar']);
+          exiger(CH_PROJET, Object.keys(CH_PROJET));
           const payload = { poteaux: o.poteaux, poutres: o.poutres, semelles: o.semelles, voiles: o.voiles,
             dalles: vue.fond ? vue.fond.dallesFondation() : [],
-            materiaux: { fc28_mpa: +$('rb-fc').value, fe_mpa: +$('rb-fe').value, sigma_sol_bar: +$('rb-sol').value, fissuration: $('rb-fis').value } };
+            materiaux: { fc28_mpa: +$('rb-fc').value, fe_mpa: +$('rb-fe').value, sigma_sol_bar: +$('rb-sol').value, fissuration: $('rb-fis').value,
+              enrobage_poteau_mm: +$('rb-enr-pot').value, enrobage_poutre_mm: +$('rb-enr-ptr').value, enrobage_semelle_mm: +$('rb-enr-sem').value } };
           const lot = await api('/api/engine/lot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           if (vue.modele !== modele) return;   // un autre modèle a été lu entre-temps
           vue.lot = lot; vue.compte = false;
@@ -746,7 +750,7 @@ ${field('p-enrobage', "Enrobage (mm)", 30)}
           fc28_mpa: +$('p-fc').value, fe_mpa: +$('p-fe').value, cover_mm: +$('p-enrobage').value };
         const resEl = $('p-res'); spinner(resEl);
         try {
-          exiger(CH_POTEAU, ['a_cm', 'b_cm', 'lf_m', 'nu_kn']);
+          exiger(CH_POTEAU, Object.keys(CH_POTEAU));
           const r = await api('/api/engine/poteau', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           const fc = r.flexion_composee || {};
           resEl.innerHTML = VERDICTS.poteau(r) + kv([
@@ -817,11 +821,11 @@ ${field('s-amort', "Amortissement (%)", 5.0)}
           g_kn: +$('s-g').value, q_kn: +$('s-q').value, usage: $('s-usage').value,
           zone_vitesse: +$('s-zv').value, rapport_za_zv: $('s-rapport').value, site: $('s-site').value,
           classe: $('s-classe').value, systeme: $('s-sys').value, ductilite: $('s-duc').value,
-          periode_methode: $('s-tmeth').value, t_manuel_s: +$('s-tman').value, amortissement_pct: +$('s-amort').value,
+          periode_methode: $('s-tmeth').value, t_manuel_s: $('s-tmeth').value === 'manuel' ? +$('s-tman').value : null, amortissement_pct: +$('s-amort').value,
           niveaux: state.robot?.niveaux?.map(n => ({ nom: n.nom, w_kn: n.w_kn, h_m: n.altitude_m })) };
         const resEl = $('s-res'); spinner(resEl);
         try {
-          exiger(CH_SISMIQUE, ['hauteur_m', 'longueur_contreventement_m', 'g_kn', 'q_kn'].concat($('s-tmeth').value === 'manuel' ? ['t_manuel_s'] : []));
+          exiger(CH_SISMIQUE, ['hauteur_m', 'longueur_contreventement_m', 'g_kn', 'q_kn', 'amortissement_pct'].concat($('s-tmeth').value === 'manuel' ? ['t_manuel_s'] : []));
           const r = await api('/api/engine/sismique', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           resEl.innerHTML = VERDICTS.sismique(r) + kv([
             ['υ (m/s)', r.nu_m_s], ['S', r.S], ['I', r.I], ['K', r.K], ['ψ', r.psi], ['W (kN)', r.W_kn],
@@ -836,7 +840,7 @@ ${field('s-amort', "Amortissement (%)", 5.0)}
 }
 
 /* ============ MODULE: SEMELLES ============ */
-const chSemelle = (p) => ({ ns_kn: `${p}-ns`, nu_kn: `${p}-nu`, a_poteau_cm: `${p}-a`, b_poteau_cm: `${p}-b`, sigma_sol_bar: `${p}-sig`, fc28_mpa: `${p}-fc`, cover_mm: `${p}-enrobage`, Mx_knm: `${p}-mx`, My_knm: `${p}-my` });
+const chSemelle = (p) => ({ ns_kn: `${p}-ns`, nu_kn: `${p}-nu`, a_poteau_cm: `${p}-a`, b_poteau_cm: `${p}-b`, sigma_sol_bar: `${p}-sig`, fc28_mpa: `${p}-fc`, fe_mpa: `${p}-fe`, cover_mm: `${p}-enrobage`, Mx_knm: `${p}-mx`, My_knm: `${p}-my` });
 function tabSemelle(filante) {
   const p = filante ? 'sf' : 'si';
   const title = filante ? 'Semelles Filantes' : 'Semelles Isolées';
@@ -844,25 +848,23 @@ function tabSemelle(filante) {
   return {
     html: `<h1 class="module-title">${esc(title)} <small>BAEL/BE — ${esc(normes)}</small></h1>
 <div class="grid"><div class="card"><h2>Données</h2>
-${row2(field(`${p}-ns`, "Ns — effort service (kN)", '', 'number', 'any', 950), field(`${p}-nu`, "Nu — ELU (optionnel, défaut 1.5·Ns) (kN)", ''))}
+${row2(field(`${p}-ns`, "Ns — effort service (kN)", '', 'number', 'any', 950), field(`${p}-nu`, "Nu — effort normal ELU (kN)", '', 'number', 'any', 1300))}
 ${row2(field(`${p}-a`, "Poteau/voile a (cm)", '', 'number', 'any', 30), field(`${p}-b`, "Poteau/voile b (cm)", '', 'number', 'any', 30))}
 ${row2(field(`${p}-sig`, "σsol admissible (bar)", '', 'number', 'any', 2.0), field(`${p}-fc`, "fc28 (MPa)", 25))}
 ${filante ? '' : row2(field(`${p}-mx`, "Mx (kN.m)", 0), field(`${p}-my`, "My (kN.m)", 0))}
-${field(`${p}-enrobage`, "Enrobage (mm)", 50)}
+${row2(field(`${p}-fe`, "fe (MPa)", 500), field(`${p}-enrobage`, "Enrobage (mm)", 50))}
 <div class="actions"><button class="btn gold" id="${p}-calc">Calculer</button>
 <button class="btn ghost small" id="${p}-add" disabled>Ajouter à la synthèse</button></div>
 </div>
 <div class="card"><h2>Résultat</h2><div class="result" id="${p}-res">${vide(filante ? 'semelle_filante' : 'semelle')}</div></div></div>`,
     init() {
       auCalcul(p, async () => {
-        const nuRaw = $(`${p}-nu`).value;
-        const payload = { ns_kn: +$(`${p}-ns`).value, a_poteau_cm: +$(`${p}-a`).value, b_poteau_cm: +$(`${p}-b`).value,
-          sigma_sol_bar: +$(`${p}-sig`).value, fc28_mpa: +$(`${p}-fc`).value, fe_mpa: 500, cover_mm: +$(`${p}-enrobage`).value };
-        if (nuRaw !== '') payload.nu_kn = +nuRaw;
+        const payload = { ns_kn: +$(`${p}-ns`).value, nu_kn: +$(`${p}-nu`).value, a_poteau_cm: +$(`${p}-a`).value, b_poteau_cm: +$(`${p}-b`).value,
+          sigma_sol_bar: +$(`${p}-sig`).value, fc28_mpa: +$(`${p}-fc`).value, fe_mpa: +$(`${p}-fe`).value, cover_mm: +$(`${p}-enrobage`).value };
         if (!filante) { payload.Mx_knm = +$(`${p}-mx`).value; payload.My_knm = +$(`${p}-my`).value; }
         const resEl = $(`${p}-res`); spinner(resEl);
         try {
-          exiger(chSemelle(p), ['ns_kn', 'a_poteau_cm', 'b_poteau_cm', 'sigma_sol_bar']);
+          exiger(chSemelle(p), Object.keys(chSemelle(p)));
           const url = filante ? '/api/engine/semelle_filante' : '/api/engine/semelle';
           const r = await api(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           resEl.innerHTML = VERDICTS.semelle(r) + kv([
@@ -889,7 +891,7 @@ function tabPoutre() {
 ${row2(field('pt-b', "b (cm)", '', 'number', 'any', 25), field('pt-h', "h (cm)", '', 'number', 'any', 50))}
 ${row2(field('pt-mu', "Mu (kN.m)", '', 'number', 'any', 120), field('pt-vu', "Vu (kN)", '', 'number', 'any', 90))}
 ${row2(field('pt-fc', "fc28 (MPa)", 25), field('pt-fe', "fe (MPa)", 500))}
-${row2(field('pt-enrobage', "Enrobage (mm)", 40), field('pt-ms', "Ms service (optionnel) (kN.m)", ''))}
+${row2(field('pt-enrobage', "Enrobage (mm)", 40), field('pt-ms', "Ms — moment de service ELS (kN.m)", '', 'number', 'any', 85))}
 ${select('pt-fis', "Fissuration", [['peu_prejudiciable', 'Peu préjudiciable (σst ≤ 2/3 fe)'], ['prejudiciable', 'Préjudiciable (A.4.5,33)'], ['tres_prejudiciable', 'Très préjudiciable (A.4.5,34)']], 'prejudiciable')}
 <div class="actions"><button class="btn gold" id="pt-calc">Calculer</button>
 <button class="btn ghost small" id="pt-add" disabled>Ajouter à la synthèse</button></div>
@@ -897,14 +899,12 @@ ${select('pt-fis', "Fissuration", [['peu_prejudiciable', 'Peu préjudiciable (σ
 <div class="card"><h2>Résultat</h2><div class="result" id="pt-res">${vide('poutre')}</div></div></div>`,
     init() {
       auCalcul('pt', async () => {
-        const ms = $('pt-ms').value;
         const payload = { b_cm: +$('pt-b').value, h_cm: +$('pt-h').value, enrobage_mm: +$('pt-enrobage').value,
           fc28_mpa: +$('pt-fc').value, fe_mpa: +$('pt-fe').value, mu_knm: +$('pt-mu').value, vu_kn: +$('pt-vu').value,
-          fissuration: $('pt-fis').value };
-        if (ms !== '') payload.ms_knm = +ms;
+          ms_knm: +$('pt-ms').value, fissuration: $('pt-fis').value };
         const resEl = $('pt-res'); spinner(resEl);
         try {
-          exiger(CH_POUTRE, ['b_cm', 'h_cm', 'mu_knm']);
+          exiger(CH_POUTRE, Object.keys(CH_POUTRE));
           const r = await api('/api/engine/poutre', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           const els = r.els || {}, tau = r.effort_tranchant || {};
           resEl.innerHTML = VERDICTS.poutre(r) + kv([
@@ -922,7 +922,7 @@ ${select('pt-fis', "Fissuration", [['peu_prejudiciable', 'Peu préjudiciable (σ
 }
 
 /* ============ MODULE: VOILE ============ */
-const CH_VOILE = { longueur_m: 'v-l', ep_cm: 'v-ep', fc28_mpa: 'v-fc', n_kn: 'v-n', m_knm: 'v-m', v_kn: 'v-v' };
+const CH_VOILE = { longueur_m: 'v-l', ep_cm: 'v-ep', fc28_mpa: 'v-fc', fe_mpa: 'v-fe', n_kn: 'v-n', m_knm: 'v-m', v_kn: 'v-v' };
 function tabVoile() {
   return {
     html: `<h1 class="module-title">Voiles de Contreventement <small>BAEL B.8.4 / pratique BET — σ = N/(e·L) ± 6M/(e·L²) ; rive dimensionnée si section partiellement comprimée</small></h1>
@@ -930,17 +930,18 @@ function tabVoile() {
 ${row2(field('v-l', "L — longueur du voile (m)", '', 'number', 'any', 4.0), field('v-ep', "ép. (cm)", '', 'number', 'any', 18))}
 ${row2(field('v-n', "N — effort normal ELU (kN)", '', 'number', 'any', 1200), field('v-m', "M (kN.m)", '', 'number', 'any', 260))}
 ${row2(field('v-v', "V — effort tranchant ELU (kN)", '', 'number', 'any', 180), field('v-fc', "fc28 (MPa)", 25))}
+${field('v-fe', "fe (MPa)", 500)}
 <div class="actions"><button class="btn gold" id="v-calc">Calculer</button>
 <button class="btn ghost small" id="v-add" disabled>Ajouter à la synthèse</button></div>
 </div>
 <div class="card"><h2>Résultat</h2><div class="result" id="v-res">${vide('voile')}</div></div></div>`,
     init() {
       auCalcul('v', async () => {
-        const payload = { longueur_m: +$('v-l').value, ep_cm: +$('v-ep').value, fc28_mpa: +$('v-fc').value, fe_mpa: 500,
+        const payload = { longueur_m: +$('v-l').value, ep_cm: +$('v-ep').value, fc28_mpa: +$('v-fc').value, fe_mpa: +$('v-fe').value,
           n_kn: +$('v-n').value, m_knm: +$('v-m').value, v_kn: +$('v-v').value };
         const resEl = $('v-res'); spinner(resEl);
         try {
-          exiger(CH_VOILE, ['longueur_m', 'ep_cm', 'n_kn']);
+          exiger(CH_VOILE, Object.keys(CH_VOILE));
           const r = await api('/api/engine/voile', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           resEl.innerHTML = VERDICTS.voile(r) + kv([
             ['Mode', r.mode], ['σmax (MPa)', r.sigma_max_mpa, true], ['σmin (MPa)', r.sigma_min_mpa],

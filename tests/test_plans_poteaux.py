@@ -13,13 +13,14 @@ import plans_ferraillage as pf  # noqa: E402
 import plans_poteaux as pp  # noqa: E402
 import robot_ossature as ro  # noqa: E402
 from common import lettre_file  # noqa: E402
+from donnees import MATERIAUX  # noqa: E402
 
 FAMILLES = ("poteaux", "poutres", "semelles", "voiles")
 TABLEAU, ELEVATION = "Tableau des poteaux", "Élévation des files de poteaux"
 
 
 def calculer(o):
-    return e.lot(e.LotInput(**{k: o.get(k) or [] for k in FAMILLES}))
+    return e.lot(e.LotInput(**{k: o.get(k) or [] for k in FAMILLES}, materiaux=MATERIAUX))
 
 
 def modele(modifier=None):

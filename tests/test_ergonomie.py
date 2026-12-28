@@ -652,3 +652,24 @@ def test_anglais_messages_du_moteur_et_articles(ouvrir):
     assert [t for t in en if FRANCAIS.search(TOLERE.sub("", t))] == []
     assert "(B.6.5,2)" in en[4] and "(A.5.2,2)" in en[3] and "B.6.8,423" in en[14]
     assert "0.6 fc28" in en[1] and "+1.20 m" in en[16]
+
+
+@pytest.mark.parametrize("module, prefixe, saisie, vide", [
+    ("poutre", "pt", {"#pt-b": 25, "#pt-h": 50, "#pt-mu": 120, "#pt-vu": 90}, "#pt-ms"),
+    ("semelle", "si", {"#si-ns": 950, "#si-a": 30, "#si-b": 30, "#si-sig": 2}, "#si-nu"),
+    ("projet", "rb", {"#rb-enr-ptr": ""}, "#rb-enr-ptr"),
+])
+def test_formulaire_vide_bloque(ouvrir, module, prefixe, saisie, vide):
+    """Ms, Nu ou un enrobage effacé : le champ est signalé et rien n'est envoyé au moteur."""
+    p = ouvrir()
+    envois = []
+    p.on("request", lambda r: envois.append(r.url) if "/api/engine/" in r.url else None)
+    aller(p, module)
+    if module == "projet":
+        p.click("#rb-demo")
+        p.wait_for_selector("#rb-calc:not([disabled])")
+    remplir(p, saisie)
+    p.click(f"#{prefixe}-calc")
+    p.wait_for_selector(f"{vide}[aria-invalid='true']")
+    assert "est obligatoire" in p.inner_text(f"{vide}-erreur")
+    assert envois == []

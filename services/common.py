@@ -213,6 +213,18 @@ def dans_polygone(x: float, y: float, contour, tol: float = 0.05) -> bool:
     return dedans
 
 
+class DonneeManquante(ValueError):
+    """Une donnée nécessaire au livrable n'a pas été fournie : on le dit, on ne la suppose pas."""
+
+
+def exiger_donnee(entree: dict, cle: str, nom: str) -> float:
+    """Valeur de `cle` ; absente, elle est nommée avec son élément (0 saisi reste une valeur)."""
+    v = (entree or {}).get(cle)
+    if v is None:
+        raise DonneeManquante(f"{nom} : donnée manquante ({cle})")
+    return v
+
+
 def aire_polygone(contour) -> float:
     """Aire (m²) d'un contour plan, formule du lacet (sommets dans l'ordre, sens indifférent)."""
     n = len(contour)

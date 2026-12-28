@@ -12,11 +12,12 @@ import re
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 import ezdxf
 
+from common import DonneeManquante
 from plans_ferraillage import dessiner_plans
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -28,6 +29,11 @@ OUT.mkdir(exist_ok=True)
 
 app = FastAPI(title="Bénayfacile — Service DXF", version="1.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+@app.exception_handler(DonneeManquante)
+async def donnee_manquante(request, exc):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
 def lire_bureau(inp_bureau: Optional[dict]) -> dict:

@@ -9,6 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services")
 import engine_service as e  # noqa: E402
 import plans_ferraillage as pf  # noqa: E402
 import robot_ossature as ro  # noqa: E402
+from donnees import MATERIAUX  # noqa: E402
 
 PROJET = {"projet": "Immeuble R+4", "client": "SARL Exemple", "site": "Casablanca", "indice": "A"}
 
@@ -16,7 +17,7 @@ PROJET = {"projet": "Immeuble R+4", "client": "SARL Exemple", "site": "Casablanc
 @pytest.fixture(scope="module")
 def simulation():
     o = ro.ossature_simulation()
-    lot = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}))
+    lot = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
     return o, lot
 
 

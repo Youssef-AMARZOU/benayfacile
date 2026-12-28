@@ -14,6 +14,7 @@ sys.path.insert(0, str(RACINE / "services"))
 import engine_service as e  # noqa: E402
 import note_calcul as nc  # noqa: E402
 import robot_ossature as ro  # noqa: E402
+from donnees import MATERIAUX  # noqa: E402
 
 BUREAU = {"nom": "BET Atlas", "ingenieur": "Ing. Exemple", "adresse": "Casablanca", "rc": "123"}
 
@@ -21,7 +22,7 @@ BUREAU = {"nom": "BET Atlas", "ingenieur": "Ing. Exemple", "adresse": "Casablanc
 @pytest.fixture(scope="module")
 def note_r4():
     o = ro.ossature_simulation()
-    lot = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux={"sigma_sol_bar": 2.0}))
+    lot = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
     syn = lambda fam, extra=lambda l: {}: [{**l["resultat"], "nom": l["nom"], "niveau": l.get("niveau"), **extra(l)}
                                           for l in lot[fam] if l.get("resultat")]
     demo = json.loads((RACINE / "examples" / "demo_inputs.json").read_text(encoding="utf-8"))
@@ -97,6 +98,6 @@ def test_reserves_listees_quand_un_element_echoue(note_r4):
 
 
 def test_note_sans_lot_ni_sismique():
-    html = nc.construire({"projet": "Petit projet", "poutres": [e.poutre(e.PoutreInput(b_cm=25, h_cm=50, mu_knm=80, vu_kn=60))]}, {})
+    html = nc.construire({"projet": "Petit projet", "poutres": [e.poutre(e.PoutreInput(b_cm=25, h_cm=50, mu_knm=80, vu_kn=60, ms_knm=80 / 1.5, fissuration="prejudiciable", fc28_mpa=25, fe_mpa=500, enrobage_mm=40))]}, {})
     assert "L'étude sismique n'a pas été jointe" in html and "ne sont pas disponibles" in html
     assert "Aucun poteau calculé." in html

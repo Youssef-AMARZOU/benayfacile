@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import math
 import pathlib
-from typing import Optional, List
+from typing import List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -312,39 +312,43 @@ def poteau_moment_capacity(a_cm: float, h_cm: float, as_fournie_cm2: float, fc28
 # --------------------------------------------------------------------------- #
 # Modèles d'E/S FastAPI                                                       #
 # --------------------------------------------------------------------------- #
+# Une donnée requise n'a pas de valeur par défaut : absente, la requête est refusée en la nommant.
+Fissuration = Literal["peu_prejudiciable", "prejudiciable", "tres_prejudiciable"]
+
+
 class PoteauInput(BaseModel):
     a_cm: float = Field(..., gt=5, description="petit côté (cm)")
     b_cm: float = Field(..., gt=5)
     lf_m: float = Field(..., gt=0, description="longueur de flambement (m)")
-    fc28_mpa: float = Field(25.0, ge=12)
-    fe_mpa: float = Field(500.0)
+    fc28_mpa: float = Field(..., ge=12)
+    fe_mpa: float
     nu_kn: float = Field(..., gt=0)
     mx_knm: float = 0.0
     my_knm: float = 0.0
-    cover_mm: float = 30.0
+    cover_mm: float
 
 class PoutreInput(BaseModel):
     b_cm: float = Field(..., gt=10)
     h_cm: float = Field(..., gt=15)
-    enrobage_mm: float = 40.0
-    fc28_mpa: float = 25.0
-    fe_mpa: float = 500.0
+    enrobage_mm: float
+    fc28_mpa: float
+    fe_mpa: float
     mu_knm: float = Field(..., ge=0)
     vu_kn: float = Field(0.0, ge=0)
-    ms_knm: Optional[float] = None
-    fissuration: str = "prejudiciable"
+    ms_knm: float = Field(..., ge=0, description="moment de service (kN.m)")
+    fissuration: Fissuration
 
 class SemelleInput(BaseModel):
     ns_kn: float = Field(..., gt=0, description="effort normal service (kN)")
-    nu_kn: Optional[float] = None
+    nu_kn: float = Field(..., gt=0, description="effort normal ELU (kN)")
     Mx_knm: float = 0.0
     My_knm: float = 0.0
-    a_poteau_cm: float = Field(30.0, gt=0)
-    b_poteau_cm: float = Field(30.0, gt=0)
-    sigma_sol_bar: float = Field(2.0, gt=0, description="contrainte admissible sol (bar)")
-    fc28_mpa: float = 25.0
-    fe_mpa: float = 500.0
-    cover_mm: float = 50.0
+    a_poteau_cm: float = Field(..., gt=0)
+    b_poteau_cm: float = Field(..., gt=0)
+    sigma_sol_bar: float = Field(..., gt=0, description="contrainte admissible sol (bar)")
+    fc28_mpa: float
+    fe_mpa: float
+    cover_mm: float
 
 class SemelleFilanteInput(SemelleInput):
     longueur_m: float = 1.0
@@ -352,12 +356,11 @@ class SemelleFilanteInput(SemelleInput):
 class VoileInput(BaseModel):
     longueur_m: float = Field(..., gt=0.3, description="longueur du voile (m)")
     ep_cm: float = Field(..., ge=12, le=100)
-    fc28_mpa: float = 25.0
-    fe_mpa: float = 500.0
+    fc28_mpa: float
+    fe_mpa: float
     n_kn: float = Field(..., gt=0)
     m_knm: float = 0.0
     v_kn: float = 0.0
-    fissuration: str = "prejudiciable"
 
 class Niveau(BaseModel):
     nom: str
@@ -370,17 +373,17 @@ class SismiqueInput(BaseModel):
     w_kn: Optional[float] = None
     g_kn: Optional[float] = None
     q_kn: Optional[float] = None
-    usage: str = "habitation_admin"
-    zone_vitesse: int = Field(2, ge=0, le=4)
-    rapport_za_zv: str = "za_eq_zv"   # za_gt_zv / za_eq_zv / za_lt_zv
-    site: str = "S2"
-    classe: str = "classe_III"
-    systeme: str = "portiques_ba"
-    ductilite: str = "ND2"
-    periode_methode: str = "portique"  # portique | acier_noeuds_rigides | autre | manuel
+    usage: str
+    zone_vitesse: int = Field(..., ge=0, le=4)
+    rapport_za_zv: str                 # za_gt_zv / za_eq_zv / za_lt_zv
+    site: str
+    classe: str
+    systeme: str
+    ductilite: str
+    periode_methode: str               # portique | acier_noeuds_rigides | autre | manuel
     t_manuel_s: Optional[float] = None
     niveaux: Optional[List[Niveau]] = None
-    amortissement_pct: float = 5.0
+    amortissement_pct: float = Field(..., gt=0)
 
 
 # --------------------------------------------------------------------------- #
@@ -418,6 +421,7 @@ def poteau(inp: PoteauInput):
                     res["nu_lim_kn_avec_as_fournie"], 0.5),
     ]
     res["flexion_composee"] = moment
+    res.update(fc28_mpa=inp.fc28_mpa, fe_mpa=inp.fe_mpa, enrobage_mm=inp.cover_mm)   # repris par la note
     return res
 
 def choisir_barres_poutre(as_requis_cm2: float, b_cm: float, enrobage_mm: float = 40.0, cadre_mm: float = 8.0) -> dict:
@@ -473,7 +477,7 @@ def poutre(inp: PoutreInput):
     choix = choisir_barres_poutre(as_final, inp.b_cm, inp.enrobage_mm)
     # ELS (BAEL A.4.5) : en fissuration préjudiciable ou très préjudiciable, l'ELS gouverne
     # souvent ; As est augmenté jusqu'à σst ≤ σst,lim (et σbc ≤ 0,6 fc28 vérifié).
-    ms = inp.ms_knm if inp.ms_knm else inp.mu_knm / 1.5
+    ms = inp.ms_knm
     els = flex_els(inp.b_cm, d_m, choix["as_fournie_cm2"], inp.fc28_mpa, inp.fe_mpa, ms, inp.fissuration)
     as_elu = as_final
     pas = 0
@@ -490,6 +494,7 @@ def poutre(inp: PoutreInput):
     res["d_m"] = round(d_m, 4)
     res["b_cm"] = inp.b_cm
     res["h_cm"] = inp.h_cm
+    res.update(fc28_mpa=inp.fc28_mpa, fe_mpa=inp.fe_mpa, enrobage_mm=inp.enrobage_mm, fissuration=inp.fissuration)
     res["els"] = els
     # effort tranchant (approximation usuelle BAEL)
     bc = inp.b_cm / 100.0
@@ -511,7 +516,7 @@ def poutre(inp: PoutreInput):
 
 def _dimensionner_semelle(inp, unite: str):
     sigma_sol_pa = inp.sigma_sol_bar * 1e5  # bar -> Pa (1 bar = 0.1 MPa = 1e5 Pa)
-    nu_kn = inp.nu_kn if inp.nu_kn else 1.5 * inp.ns_kn
+    nu_kn = inp.nu_kn
     ns_n = inp.ns_kn * 1000.0
     nu_n = nu_kn * 1000.0
     a_m, b_m = inp.a_poteau_cm / 100.0, inp.b_poteau_cm / 100.0
@@ -572,6 +577,7 @@ def _dimensionner_semelle(inp, unite: str):
         "A_m": round(A, 2), "B_m": round(B, 2), "H_m": round(h_m, 3), "d_m": round(d_m, 3),
         "poids_T": round(A * B * h_m * 2.5, 2),
         "sigma_sol_bar": inp.sigma_sol_bar,
+        "fc28_mpa": inp.fc28_mpa, "fe_mpa": inp.fe_mpa, "enrobage_mm": inp.cover_mm,
         "sigma_max_bar": round(sig_max_pa / 1e5, 3), "sigma_min_bar": round(sig_min_pa / 1e5, 3),
         "asx_cm2": round(as_x, 2), "asy_cm2": round(as_y, 2),
         "acier_x": choix_x["choix"], "acier_y": choix_y["choix"],
@@ -608,7 +614,7 @@ def semelle_filante(inp: SemelleFilanteInput):
     # restitution par mètre linéaire
     d_m = res["d_m"]
     a_m = inp.a_poteau_cm / 100.0
-    nu_n = (inp.nu_kn if inp.nu_kn else 1.5 * inp.ns_kn) * 1000.0
+    nu_n = inp.nu_kn * 1000.0
     A = res["A_m"]
     as_par_m = nu_n * (A - a_m) / (8 * d_m * sigma_s_elu(inp.fe_mpa) * 1e6) * 1e4
     res["as_cm2_par_ml"] = round(as_par_m, 2)
@@ -657,6 +663,7 @@ def voile(inp: VoileInput):
     choix_hmin = choisir_barres(as_horiz_min / L, d_max_mm=16)
     res = {
         "mode": mode,
+        "fc28_mpa": inp.fc28_mpa, "fe_mpa": inp.fe_mpa,
         "longueur_m": L, "ep_cm": inp.ep_cm, "n_kn": inp.n_kn, "m_knm": inp.m_knm, "v_kn": inp.v_kn,
         "sigma_max_mpa": round(sig_max, 2), "sigma_min_mpa": round(sig_min, 2),
         "sigma_sol_admissible_mpa": 0.6 * inp.fc28_mpa,
@@ -672,16 +679,32 @@ def voile(inp: VoileInput):
     }
     return res
 
+def _du_tableau(table: dict, cle: str, nom: str):
+    """Valeur d'un tableau du référentiel ; un choix inconnu est refusé, jamais remplacé."""
+    v = None if cle.startswith("_") else table.get(cle)
+    if v is None:
+        raise HTTPException(422, f"{nom} inconnu(e) : {cle}")
+    return v
+
+
 @app.post("/sismique")
 def sismique(inp: SismiqueInput):
-    nu_vitesse = RPS["vitesse_zones"][str(inp.zone_vitesse)]
-    S = RPS["site_coefficients"].get(inp.site)
-    if S is None:
-        S = 1.8
-    I = RPS["importance_I"][inp.classe]
-    K = RPS["K"][inp.systeme][inp.ductilite]
-    psi = RPS["psi"][inp.usage]
-    W = inp.w_kn if inp.w_kn else (inp.g_kn or 0) + psi * (inp.q_kn or 0)
+    nu_vitesse = _du_tableau(RPS["vitesse_zones"], str(inp.zone_vitesse), "Zone de vitesse")
+    S = _du_tableau(RPS["site_coefficients"], inp.site, "Site")
+    I = _du_tableau(RPS["importance_I"], inp.classe, "Classe de bâtiment")
+    K = _du_tableau(_du_tableau(RPS["K"], inp.systeme, "Système de contreventement"), inp.ductilite, "Niveau de ductilité")
+    psi = _du_tableau(RPS["psi"], inp.usage, "Usage")
+    if inp.rapport_za_zv not in ("za_gt_zv", "za_eq_zv", "za_lt_zv"):
+        raise HTTPException(422, f"Rapport Za/Zv inconnu : {inp.rapport_za_zv}")
+    if inp.periode_methode not in ("portique", "acier_noeuds_rigides", "autre", "manuel"):
+        raise HTTPException(422, f"Méthode de calcul de la période inconnue : {inp.periode_methode}")
+    if inp.w_kn is not None:
+        W = inp.w_kn
+    else:
+        manque = [n for n, v in (("G (kN)", inp.g_kn), ("Q (kN)", inp.q_kn)) if v is None]
+        if manque:
+            raise HTTPException(422, f"donnée manquante : {', '.join(manque)}")
+        W = inp.g_kn + psi * inp.q_kn
     if not W or W <= 0:
         raise HTTPException(400, "W (ou G et Q) requis")
     # période
@@ -692,7 +715,9 @@ def sismique(inp: SismiqueInput):
     elif inp.periode_methode == "autre":
         T = 0.09 * inp.hauteur_m / math.sqrt(inp.longueur_contreventement_m)
     else:
-        T = inp.t_manuel_s or 0.09 * inp.hauteur_m / math.sqrt(inp.longueur_contreventement_m)
+        if not inp.t_manuel_s or inp.t_manuel_s <= 0:
+            raise HTTPException(422, "donnée manquante : T manuelle (s)")
+        T = inp.t_manuel_s
     if inp.amortissement_pct != 5.0:
         m = (5.0 / inp.amortissement_pct) ** 0.4
     else:
@@ -743,13 +768,23 @@ def sismique(inp: SismiqueInput):
 # ───────────── calcul en lot : tout le modèle Robot en une requête ─────────────
 
 class Materiaux(BaseModel):
-    fc28_mpa: float = 25.0
-    fe_mpa: float = 500.0
-    sigma_sol_bar: float = Field(2.0, gt=0)
-    enrobage_poteau_mm: float = 30.0
-    enrobage_poutre_mm: float = 40.0
-    enrobage_semelle_mm: float = 50.0
-    fissuration: str = "prejudiciable"
+    """Matériaux du projet. Une valeur absente reste absente : elle bloque les seuls éléments qui l'utilisent."""
+    fc28_mpa: Optional[float] = None
+    fe_mpa: Optional[float] = None
+    sigma_sol_bar: Optional[float] = Field(None, gt=0)
+    enrobage_poteau_mm: Optional[float] = None
+    enrobage_poutre_mm: Optional[float] = None
+    enrobage_semelle_mm: Optional[float] = None
+    fissuration: Optional[Fissuration] = None
+
+
+# Matériaux nécessaires au calcul de chaque famille.
+MATERIAUX_REQUIS = {
+    "poteaux": ["fc28_mpa", "fe_mpa", "enrobage_poteau_mm"],
+    "poutres": ["fc28_mpa", "fe_mpa", "enrobage_poutre_mm", "fissuration"],
+    "semelles": ["fc28_mpa", "fe_mpa", "enrobage_semelle_mm", "sigma_sol_bar"],
+    "voiles": ["fc28_mpa", "fe_mpa"],
+}
 
 
 class LotInput(BaseModel):
@@ -833,6 +868,11 @@ def _manquants(el: dict, champs: List[str]) -> List[str]:
     return [c for c in champs if el.get(c) is None]
 
 
+def _incomplet(manque: List[str]) -> dict:
+    texte = f"donnée manquante : {', '.join(manque)}"
+    return {"statut": "incomplet", "problemes": [texte], "raisons": [{"code": "missing_input", "texte": texte}]}
+
+
 DALLAGE_TERRE_PLEIN = ("dallage sur terre-plein : ni porté par des appuis ni calculé comme une dalle pleine ; "
                        "sa justification (DTU 13.3) n'est pas faite par l'application — épaisseur et treillis à valider")
 
@@ -859,7 +899,7 @@ def traiter_dalle(el: dict, m: "Materiaux", sortie: list) -> None:
         manque += [f"treillis : {c}" for c in _manquants(e, ["ts_diametre_mm", "ts_maille_cm"])]
     if e.get("appui") == "terre_plein":
         if manque:
-            ligne.update(statut="incomplet", problemes=[f"donnée manquante : {', '.join(manque)}"])
+            ligne.update(_incomplet(manque))
         else:
             res = {"type": "dallage", "h_cm": e["h_cm"], "lx_m": dims[0], "ly_m": dims[1]}
             if ts:
@@ -870,8 +910,10 @@ def traiter_dalle(el: dict, m: "Materiaux", sortie: list) -> None:
         sortie.append(ligne)
         return
     manque += _manquants(e, ["g_sup_kn_m2", "q_kn_m2"])
+    manque += _manquants(m.model_dump(), ["fc28_mpa", "fe_mpa", "fissuration"]
+                         + (["enrobage_semelle_mm"] if e.get("role") == "fondation" else []))
     if manque:
-        ligne.update(statut="incomplet", problemes=[f"donnée manquante : {', '.join(manque)}"])
+        ligne.update(_incomplet(manque))
         sortie.append(ligne)
         return
     try:
@@ -909,9 +951,9 @@ def lot(inp: LotInput):
     def traiter(famille: str, el: dict, requis: List[str], construire, calculer, verdict):
         ligne = {"id": el.get("id"), "nom": el.get("nom"), "niveau": el.get("niveau"),
                  "axe": el.get("axe"), "entree": el}
-        manque = _manquants(el, requis)
+        manque = _manquants(el, requis) + _manquants(m.model_dump(), MATERIAUX_REQUIS[famille])
         if manque:
-            ligne.update(statut="incomplet", problemes=[f"donnée manquante : {', '.join(manque)}"])
+            ligne.update(_incomplet(manque))
         else:
             try:
                 res = calculer(construire(el))
@@ -932,15 +974,15 @@ def lot(inp: LotInput):
                                       fc28_mpa=m.fc28_mpa, fe_mpa=m.fe_mpa, cover_mm=m.enrobage_poteau_mm),
                 poteau, _verdict_poteau)
     for el in inp.poutres:
-        traiter("poutres", el, ["b_cm", "h_cm", "mu_knm"],
+        traiter("poutres", el, ["b_cm", "h_cm", "mu_knm", "ms_knm"],
                 lambda e: PoutreInput(b_cm=e["b_cm"], h_cm=e["h_cm"], mu_knm=e["mu_knm"],
-                                      vu_kn=e.get("vu_kn") or 0.0, ms_knm=e.get("ms_knm"),
+                                      vu_kn=e.get("vu_kn") or 0.0, ms_knm=e["ms_knm"],
                                       enrobage_mm=m.enrobage_poutre_mm, fc28_mpa=m.fc28_mpa,
                                       fe_mpa=m.fe_mpa, fissuration=m.fissuration),
                 poutre, _verdict_poutre)
     for el in inp.semelles:
-        traiter("semelles", el, ["ns_kn", "a_poteau_cm", "b_poteau_cm"],
-                lambda e: SemelleInput(ns_kn=e["ns_kn"], nu_kn=e.get("nu_kn"),
+        traiter("semelles", el, ["ns_kn", "nu_kn", "a_poteau_cm", "b_poteau_cm"],
+                lambda e: SemelleInput(ns_kn=e["ns_kn"], nu_kn=e["nu_kn"],
                                        Mx_knm=e.get("mx_knm") or 0.0, My_knm=e.get("my_knm") or 0.0,
                                        a_poteau_cm=e["a_poteau_cm"], b_poteau_cm=e["b_poteau_cm"],
                                        sigma_sol_bar=m.sigma_sol_bar, fc28_mpa=m.fc28_mpa,
@@ -950,7 +992,7 @@ def lot(inp: LotInput):
         traiter("voiles", el, ["longueur_m", "ep_cm", "n_kn"],
                 lambda e: VoileInput(longueur_m=e["longueur_m"], ep_cm=e["ep_cm"], n_kn=e["n_kn"],
                                      m_knm=e.get("m_knm") or 0.0, v_kn=e.get("v_kn") or 0.0,
-                                     fc28_mpa=m.fc28_mpa, fe_mpa=m.fe_mpa, fissuration=m.fissuration),
+                                     fc28_mpa=m.fc28_mpa, fe_mpa=m.fe_mpa),
                 voile, _verdict_voile)
 
     for el in inp.dalles:

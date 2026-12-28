@@ -16,6 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services")
 
 import robot_ossature as ro  # noqa: E402
 from common import categorie_par_nom, cote_niveau, dans_polygone, aire_polygone  # noqa: E402
+from donnees import MATERIAUX  # noqa: E402
 
 
 class Coll:
@@ -260,7 +261,7 @@ DF = {"id": "DF50", "nom": "DF 50", "niveau": "Fondation", "role": "fondation",
 
 
 def lot_dalles(*dalles_):
-    return eng.lot(eng.LotInput(dalles=list(dalles_)))
+    return eng.lot(eng.LotInput(dalles=list(dalles_), materiaux=MATERIAUX))
 
 
 def test_dalle_de_fondation_calculee_a_la_main():
@@ -312,7 +313,7 @@ def test_dalle_sans_charges_incomplete_et_dallage_signale():
 def test_lot_sans_dalle_inchange():
     import robot_ossature as ro_
     o = ro_.ossature_simulation()
-    r = eng.lot(eng.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}))
+    r = eng.lot(eng.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
     assert r["dalles"] == [] and r["resume"]["total"] == 124
 
 
@@ -332,7 +333,7 @@ def lot_modele_a(**dalle):
     for d in o["dalles"]:
         if d.get("role") == "fondation":
             d.update(g_sup_kn_m2=1.5, q_kn_m2=2.5, couches=COUCHES, **dalle)
-    return o, eng.lot(eng.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles", "dalles")}))
+    return o, eng.lot(eng.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles", "dalles")}, materiaux=MATERIAUX))
 
 
 @pytest.fixture(scope="module")
@@ -410,7 +411,7 @@ def test_classeur_et_note(dossier_a):
 
 def test_plan_de_fondation_decoupe_pour_un_batiment_long():
     o = ro.ossature_simulation(trame_x=[6.0 * i for i in range(31)], trame_y=(0, 5, 10), nb_niveaux=1)
-    lot = eng.lot(eng.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}))
+    lot = eng.lot(eng.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
     doc, res = pf.dessiner_plans(lot, {"projet": "Long"}, {}, o["trame_x_m"], o["trame_y_m"])
     parties = [t for t in res["planches"] if t.startswith("Plan de fondation")]
     assert len(parties) == res["planches_fondation"] >= 2 and parties[0].endswith("partie 1/%d" % len(parties))

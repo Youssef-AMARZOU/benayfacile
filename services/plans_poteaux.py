@@ -14,13 +14,12 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from ezdxf.enums import TextEntityAlignment
 
-from common import cote_niveau, indice_file, trier_niveaux
+from common import cote_niveau, exiger_donnee, indice_file, trier_niveaux
 from plans_ferraillage import (A1, BL, CART_H, CART_L, MARGE, MC, ML, Dessin, Planche, _barres, _liste_elements, _segment,
                                _xy_axe, alerte_diametre, coupe_poteau)
 
 TC = TextEntityAlignment.TOP_CENTER
 MR = TextEntityAlignment.MIDDLE_RIGHT
-HAUTEUR_DEFAUT_M = 3.0          # hauteur d'étage non saisie : valeur déjà retenue par la nomenclature
 DEBUT_CADRES_M = 0.05           # premier cadre à 5 cm du nu, comme pour les poutres
 TOL_Z = 0.05
 
@@ -34,7 +33,7 @@ def cle_axe(axe: str) -> tuple:
 
 
 def _hauteur(l: dict) -> float:
-    return (l.get("entree") or {}).get("hauteur_m") or HAUTEUR_DEFAUT_M
+    return exiger_donnee(l.get("entree"), "hauteur_m", l.get("nom"))
 
 
 def _plus_frequent(valeurs: Sequence[float]) -> float:
@@ -325,7 +324,7 @@ def _dessiner_troncon(D: Dessin, xc: float, y_de, k: float, s: dict, t: Optional
         return
     n, d = _barres(t["rep"]["resultat"]["ferraillage"])
     cad = t["cadres"]
-    c = (mat.get("enrobage_poteau_mm", 30) / 1000) * k
+    c = (exiger_donnee(mat, "enrobage_poteau_mm", "Matériaux") / 1000) * k
     for z in positions_cadres(s["z1"] - s["z0"], cad):
         D.ligne((xc - a / 2 + c, y0 + z * k), (xc + a / 2 - c, y0 + z * k), "CADRES", 13)
     dedans = max(a / 2 - c - 0.4, 0.5)
@@ -377,11 +376,11 @@ def _dessiner_semelle(D: Dessin, xc: float, y_haut: float, k: float, f: dict, pr
     y = y_haut - H - 4
     dims = f"{r['A_m']:.2f} × {r['B_m']:.2f} × {r['H_m']:.2f} m"
     if t:
-        c = mat.get("enrobage_semelle_mm", 50) / 1000 * k
+        c = exiger_donnee(mat, "enrobage_semelle_mm", "Matériaux") / 1000 * k
         D.ligne((xc - A / 2 + c, y_haut - H + c), (xc + A / 2 - c, y_haut - H + c), "ACIER_LONG", 50)
         if verifie and raccord:                                          # attentes : barres du poteau qui part de la semelle
             a = ((premier["ligne"].get("entree") or {}).get("a_cm") or 0) / 100 * k
-            dedans = max(a / 2 - mat.get("enrobage_poteau_mm", 30) / 1000 * k - 0.9, 0.3)
+            dedans = max(a / 2 - exiger_donnee(mat, "enrobage_poteau_mm", "Matériaux") / 1000 * k - 0.9, 0.3)
             for sg in (-1, 1):
                 D.ligne((xc + sg * dedans, y_haut - H + c), (xc + sg * dedans, y_haut + 50 * t["attentes"][1] / 1000 * k), "ACIER_LONG", 25)
         D.texte(f"{t['code']}   {dims}", xc, y, 2.8, MC)

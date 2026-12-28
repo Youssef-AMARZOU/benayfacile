@@ -15,9 +15,10 @@ import re
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
+from common import DonneeManquante
 from excel_report import classeur_octets, classeur_resultats  # noqa: F401
 from note_calcul import construire
 from note_docx import docx_depuis_html
@@ -31,6 +32,11 @@ OUT.mkdir(exist_ok=True)
 
 app = FastAPI(title="Bénayfacile — Service Rapport", version="1.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+@app.exception_handler(DonneeManquante)
+async def donnee_manquante(request, exc):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 class NoteInput(BaseModel):
     projet: str = "Projet"

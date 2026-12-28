@@ -240,8 +240,6 @@ def lire_classeur(octets: bytes) -> dict:
                     el["fut"] = {"z_bas_m": None, "z_haut_m": z, "hauteur_m": None, "modelise": False,
                                  "a_cm": el.get("a_poteau_cm"), "b_cm": el.get("b_poteau_cm"),
                                  "source": "niveau supérieur du fût saisi dans le classeur"}
-            if cle == "voiles" and el.get("hauteur_m") is None:
-                el["hauteur_m"] = 3.0
             oss[cle].append(el)
 
     trame_x: List[float] = []

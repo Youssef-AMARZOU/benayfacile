@@ -27,8 +27,8 @@
       {"nom": "Acrotère", "w_kn": 180, "h_m": 15.0}
     ]
   },
-  "poteau": {"a_cm": 30, "b_cm": 30, "lf_m": 3.0, "fc28_mpa": 25, "fe_mpa": 500, "nu_kn": 950, "mx_knm": 25, "my_knm": 10},
-  "poutre": {"b_cm": 25, "h_cm": 50, "enrobage_mm": 40, "fc28_mpa": 25, "fe_mpa": 500, "mu_knm": 120, "vu_kn": 90, "fissuration": "prejudiciable"},
-  "semelle_isolee": {"ns_kn": 950, "a_poteau_cm": 30, "b_poteau_cm": 30, "sigma_sol_bar": 2.0, "fc28_mpa": 25, "fe_mpa": 500},
+  "poteau": {"a_cm": 30, "b_cm": 30, "lf_m": 3.0, "fc28_mpa": 25, "fe_mpa": 500, "nu_kn": 950, "mx_knm": 25, "my_knm": 10, "cover_mm": 30},
+  "poutre": {"b_cm": 25, "h_cm": 50, "enrobage_mm": 40, "fc28_mpa": 25, "fe_mpa": 500, "mu_knm": 120, "vu_kn": 90, "ms_knm": 80, "fissuration": "prejudiciable"},
+  "semelle_isolee": {"ns_kn": 950, "nu_kn": 1425, "a_poteau_cm": 30, "b_poteau_cm": 30, "sigma_sol_bar": 2.0, "fc28_mpa": 25, "fe_mpa": 500, "cover_mm": 50},
   "voile": {"longueur_m": 4.0, "ep_cm": 18, "fc28_mpa": 25, "fe_mpa": 500, "n_kn": 1200, "m_knm": 260, "v_kn": 180}
 }
