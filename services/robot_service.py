@@ -136,7 +136,7 @@ def modele_simulation() -> dict:
         "modal": {"T1_s": 0.62, "T2_s": 0.55, "T3_s": 0.41, "masse_participante_pct": 92.4},
         "rps": {"zone": 3, "site": "S2", "classe": "II", "K": 2.0, "I": 1.2, "S": 1.2},
         "ossature": ossature_simulation(),
-        "notes": ["Modèle SIMULÉ (Robot non piloté). Pour un modèle réel : lancer Robot, ouvrir le projet, puis POST /extract."],
+        "notes": ["Modèle SIMULÉ (Robot non piloté). Pour un modèle réel : lancer Robot, ouvrir le projet, puis relire le modèle."],
     }
 
 
@@ -214,13 +214,6 @@ def ouvrir_projet(chemin: str, calculer: bool = True) -> dict:
             projet.CalcEngine.Calculate()
             etapes.append("Analyse lancée dans Robot (résultats absents du fichier).")
     return {"etapes": etapes}
-
-
-class ExtractInput(BaseModel):
-    chemin_fichier: Optional[str] = None
-    forcer_simulation: bool = False
-    cas_elu: Optional[int] = None    # numéro de la combinaison ELU dans Robot (sinon : nom contenant « ELU »)
-    cas_els: Optional[int] = None
 
 
 @app.get("/model")
@@ -302,25 +295,6 @@ async def import_excel(fichier: UploadFile = File(...)):
             "nb_niveaux": len(oss["niveaux"]), "elements": oss["resume"],
             "notes": [f"Classeur importé : {nom}."] + oss["remarques"]}
 
-
-@app.post("/extract")
-def extract(inp: ExtractInput):
-    ok, err = robot_disponible()
-    if inp.forcer_simulation or not ok:
-        m = modele_simulation()
-        m["mode"] = "simulation"
-        m["robot_com"] = {"disponible": ok, "erreur": err}
-        return m
-    try:
-        m = extraire_com(inp.cas_elu, inp.cas_els)
-        m["mode"] = "robot"
-        m["robot_com"] = {"disponible": True}
-        return m
-    except Exception as e:
-        m = modele_simulation()
-        m["mode"] = "simulation"
-        m["robot_com"] = {"disponible": True, "erreur_extraction": str(e)}
-        return m
 
 if __name__ == '__main__':
     import uvicorn

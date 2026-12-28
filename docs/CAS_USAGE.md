@@ -130,9 +130,9 @@ flowchart LR
 
 ### UC8 — Générer le plan DXF
 
-- **Préconditions** : données du bureau renseignées (cartouche) ; au moins une semelle en synthèse (sinon valeurs démo).
-- **Flux principal** : bouton « Générer le plan DXF » → POST `/api/dxf/generate` (trame 0-6-12 × 0-5-10 par défaut) → 9 semelles dessinées sur calques `AXES/COFFRAGE/ACIER_LONG/CADRES/COTATION/CARTOUCHE` → lien de téléchargement du `.dxf`.
-- **Flux alternatifs** : aucune semelle en synthèse → plan généré avec A=B=2,27 m par défaut + avertissement ; semelles en synthèse → cotées aux intersections par défaut (modifiable via JSON customisé).
+- **Préconditions** : données du bureau renseignées (cartouche) ; modèle calculé.
+- **Flux principal** : bouton « Générer le plan DXF » → POST `/api/dxf/plans` avec le résultat du calcul → dossier de plans de ferraillage → lien de téléchargement du `.dxf`.
+- **Flux alternatif** : seuls les éléments vérifiés sont dessinés ; les autres sont listés sur la planche.
 
 ### UC9 — Données de votre bureau
 
@@ -152,10 +152,10 @@ flowchart LR
 |---|---|---|
 | Lancer | `python bnayfacile_app.py` | `bnayfacile_app.py`, `launcher/` |
 | Charger le modèle | `GET /api/robot/model` | `services/robot_service.py` |
-| Extraire via COM | `POST /api/robot/extract` | `services/robot_service.py` |
+| Extraire via COM | `GET /api/robot/model` | `services/robot_service.py` |
 | Dimensionner | `/poteau` `/poutre` `/semelle` `/semelle_filante` `/voile` `/sismique` | `services/engine_service.py` |
 | Note de calcul | `POST /api/report/note` `POST /api/report/note/save` | `services/report_service.py` |
-| Plan DXF | `POST /api/dxf/generate` `GET /api/dxf/download/{nom}` | `services/dxf_service.py` |
+| Plan DXF | `POST /api/dxf/plans` `GET /api/dxf/download/{nom}` | `services/dxf_service.py` |
 | Données bureau | `GET/PUT /api/bureau` | `gateway/app.py` |
 | Proxy tableau de bord | `/api/{service}/*` | `gateway/app.py` |
 | Synthèse | (client) | `gateway/static/app.js` |

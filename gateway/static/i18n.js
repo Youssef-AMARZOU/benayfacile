@@ -149,7 +149,7 @@ const EN = new Map(Object.entries({
   "T ≤ 2 s et H ≤ 60 m : OK": "T ≤ 2 s and H ≤ 60 m: OK",
   "Approche statique équivalente applicable si bâtiment régulier (art. 3.2/4.3).": "Equivalent static method applies to regular buildings (art. 3.2/4.3).",
   "Si analyse modale faite : V_modal ≥ 0,90 × V_SE (art. 6.4.1).": "If a modal analysis is run: V_modal ≥ 0.90 × V_SE (art. 6.4.1).",
-  "Modèle SIMULÉ (Robot non piloté). Pour un modèle réel : lancer Robot, ouvrir le projet, puis POST /extract.": "SIMULATED model (Robot not connected). For a real model: start Robot, open the project, then read it again.",
+  "Modèle SIMULÉ (Robot non piloté). Pour un modèle réel : lancer Robot, ouvrir le projet, puis relire le modèle.": "SIMULATED model (Robot not connected). For a real model: start Robot, open the project, then read it again.",
   "Chargez le modèle Robot ou saisissez les données, puis calculez la force sismique.": "Load the Robot model or enter the input, then calculate the seismic force.",
   // synthèse, bureau, aperçu
   "Synthèse de Calcul": "Calculation Summary", "Note de calcul HTML (page de garde, références BAEL/RPS, calculs, audit arithmétique) + plan DXF A3":

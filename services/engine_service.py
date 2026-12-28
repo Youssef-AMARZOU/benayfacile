@@ -397,10 +397,6 @@ async def _all(request, exc):
 def health():
     return {"service": "engine", "status": "ok", "referentiels": ["bael.json", "rps.json"]}
 
-@app.get("/referentiels")
-def referentiels():
-    return {"bael": BAEL, "rps": RPS}
-
 @app.post("/poteau")
 def poteau(inp: PoteauInput):
     res = poteau_b84(inp.a_cm, inp.b_cm, inp.lf_m, inp.fc28_mpa, inp.fe_mpa,
@@ -741,10 +737,6 @@ def sismique(inp: SismiqueInput):
             "Tableau 5.1 (υ), Tableau 5.2 (S), Tableau 5.3/Fig.5.4 (D), Tableau 3.1 (I), Tableau 3.3 (K), Tableau 6.1 (ψ)",
         ],
     }
-
-@app.get("/bars")
-def bars():
-    return {"diametres_mm": [8, 10, 12, 14, 16, 20, 25, 32], "sections_cm2": {d: round(section_bar(d), 2) for d in [8, 10, 12, 14, 16, 20, 25, 32]}}
 
 # ───────────── calcul en lot : tout le modèle Robot en une requête ─────────────
 
