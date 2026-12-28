@@ -445,6 +445,9 @@ MOTS_ELS = ("ELS", "SLS", "CAR", "SER")
 _G = re.compile(r"(^|[^A-Z])(G\d*|PERM\w*|DL|DEAD\w*|PP|POIDS\w*|CP|SELF\w*)([^A-Z]|$)")
 _Q = re.compile(r"(^|[^A-Z])(Q\d*|EXPL\w*|LL|LIVE\w*|SURCH\w*|IMPOS\w*)([^A-Z]|$)")
 
+# Actions ni permanentes ni d'exploitation, reconnues au nom même quand la nature du cas est restée celle par défaut.
+_AUTRE_ACTION = re.compile(r"SEISM|SISM|SÉISM|VENT|WIND|ACCID|NEIGE|SNOW|TEMP|RETRAIT")
+
 # Une combinaison de calcul : liste de (numéro de cas, coefficient)
 Combinaison = List[Tuple[int, float]]
 
@@ -499,6 +502,35 @@ def combinaisons_de_calcul(cas: Sequence[Tuple[int, str, Optional[int], Optional
     elu_c = [(elu, 1.0)] if elu else [(n, 1.35) for n in g] + [(n, 1.5) for n in q]
     els_c = [(els, 1.0)] if els else [(n, 1.0) for n in g] + [(n, 1.0) for n in q]
     return elu_c, els_c, remarques
+
+
+def cas_non_lus(cas: Sequence[Tuple[int, str, Optional[int], Optional[int]]], lus: Sequence[int]) -> List[str]:
+    """Noms des cas du projet qu'aucune combinaison lue ne couvre (séisme, vent, accidentel, autres combinaisons…).
+    `lus` : cas et combinaisons lus, avec les cas qui les composent. Un cas simple de charges permanentes ou
+    d'exploitation n'est pas une situation à vérifier seule ; tout le reste est signalé, y compris un nom inconnu."""
+    gravitaires = (None, _const("I_CN_PERMANENT", 0), _const("I_CN_EXPLOATATION", 1))
+    simple = _const("I_CT_SIMPLE", 0)
+    sortie = []
+    for num, nom, nature, typ in cas:
+        n = (nom or "").upper()
+        g, q = bool(_G.search(n)), bool(_Q.search(n))
+        connu = (g != q if nature is None else True) and not _AUTRE_ACTION.search(n)
+        if num in lus or (typ in (None, simple) and nature in gravitaires and connu):
+            continue
+        sortie.append(nom)
+    return sortie
+
+
+def _composants(struct, combinaison: Optional[Combinaison]) -> List[int]:
+    """Numéros des cas lus et, si Robot les donne, des cas qui composent ces combinaisons."""
+    numeros = [n for n, _ in combinaison or []]
+    for n in list(numeros):
+        try:
+            facteurs = _typer(struct.Cases.Get(n), "IRobotCaseCombination").CaseFactors
+            numeros += [int(facteurs.Get(i).CaseNumber) for i in range(1, int(facteurs.Count) + 1)]
+        except Exception:                 # cas simple, ou composition illisible : seul le numéro lu est couvert
+            pass
+    return numeros
 
 
 def _typer(obj, interface: str):
@@ -664,6 +696,10 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
         cas.append((int(c.Number), str(c.Name), nature, typ))
     comb_elu, comb_els, rem_cas = combinaisons_de_calcul(cas, cas_elu, cas_els)
     remarques += rem_cas
+    non_lus = cas_non_lus(cas, _composants(struct, comb_elu) + _composants(struct, comb_els))
+    if non_lus:
+        remarques.append("Cas de charge non vérifiés : " + ", ".join(non_lus)
+                         + ". Tous les éléments restent « à revoir » tant qu'ils ne sont pas pris en compte.")
 
     noeuds: Dict[int, Tuple[float, float, float]] = {}
     for n in _iter_collection(struct.Nodes.GetAll(), "IRobotNode"):
@@ -754,11 +790,13 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
         if not comb:
             return None
         fx = fz = my = mz = 0.0
+        my_min = math.inf
         for pos in POSITIONS:
             f = _combiner(lambda c: efforts.Value(num, c, pos), comb, ("FX", "FZ", "MY", "MZ"))
             fx = max(fx, abs(f["FX"])); fz = max(fz, abs(f["FZ"]))
-            my = max(my, abs(f["MY"])); mz = max(mz, abs(f["MZ"]))
-        return {"n": fx / 1e3, "v": fz / 1e3, "my": my / 1e3, "mz": mz / 1e3}   # N → kN
+            my = max(my, abs(f["MY"])); my_min = min(my_min, f["MY"]); mz = max(mz, abs(f["MZ"]))
+        return {"n": fx / 1e3, "v": fz / 1e3, "my": my / 1e3, "mz": mz / 1e3,
+                "my_appui": min(my_min, 0.0) / 1e3}   # N → kN
 
     poteaux, poutres, pieds = [], [], {}
     infos_poutres = []
@@ -787,7 +825,8 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
                   "a_cm": dims[0] if dims else None, "b_cm": dims[1] if dims else None,
                   "hauteur_m": round(longueur, 2), "lf_m": round(COEF_LF * longueur, 2),
                   "nu_kn": round(u["n"], 1) if u else None, "ns_kn": round(s["n"], 1) if s else None,
-                  "mx_knm": round(u["my"], 1) if u else 0.0, "my_knm": round(u["mz"], 1) if u else 0.0,
+                  "mx_knm": round(u["my"], 1) if u else None, "my_knm": round(u["mz"], 1) if u else None,
+                  "cas_non_lus": non_lus,
                   "section_robot": section_nom}
             poteaux.append(el)
             sur_tete = (round(bas[0], 2), round(bas[1], 2), round(bas[2], 2)) in tetes
@@ -801,7 +840,9 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
                   "b_cm": dims[0] if dims else None, "h_cm": dims[1] if dims else None,
                   "portee_m": round(longueur, 2),
                   "mu_knm": round(u["my"], 1) if u else None, "ms_knm": round(s["my"], 1) if s else None,
-                  "vu_kn": round(u["v"], 1) if u else None, "section_robot": section_nom}
+                  "vu_kn": round(u["v"], 1) if u else None,
+                  # moment négatif (fibre supérieure tendue) : signalé, les aciers supérieurs ne sont pas calculés
+                  "m_appui_knm": round(u["my_appui"], 1) if u else None, "cas_non_lus": non_lus, "section_robot": section_nom}
             poutres.append(el)
             infos_poutres.append((el, niv, noms_barre(barre)[1], num))
     autres = [{"id": f"I{num}", "nom": f"Barre {num}", "genre": "barre inclinée",
@@ -815,8 +856,7 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
     noeud_par_point = {v: k for k, v in noeuds.items()}
     for num, (bas, pot) in pieds.items():
         n_num = noeud_par_point.get(bas)
-        ns = nu = None
-        mx = my = 0.0
+        ns = nu = mx = my = None
         try:
             r = _combiner(lambda c: reactions.Value(n_num, c), comb_elu, ("FZ", "MX", "MY"))
             if r:
@@ -840,7 +880,8 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
                          "a_poteau_cm": pot["a_cm"], "b_poteau_cm": pot["b_cm"],
                          "ns_kn": round(ns, 1) if ns is not None else None,
                          "nu_kn": round(nu, 1) if nu is not None else None,
-                         "mx_knm": round(mx, 1), "my_knm": round(my, 1)})
+                         "mx_knm": round(mx, 1) if mx is not None else None,
+                         "my_knm": round(my, 1) if my is not None else None, "cas_non_lus": non_lus})
 
     # voiles : panneaux verticaux ; géométrie lue, efforts réduits à saisir (non exposés simplement par l'API)
     # dalles et balcons : panneaux horizontaux ; géométrie et épaisseur lues, charges g et q à saisir
@@ -880,7 +921,7 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
                            "z_m": round(min(zs), 3),
                            "longueur_m": round(horiz, 2), "hauteur_m": round(max(zs) - min(zs), 2),
                            "ep_cm": epaisseur_depuis_nom(_label(obj, t_epaisseur)),
-                           "n_kn": None, "m_knm": None, "v_kn": None})
+                           "n_kn": None, "m_knm": None, "v_kn": None, "cas_non_lus": non_lus})
         if voiles:
             remarques.append("Voiles : géométrie lue dans Robot ; saisissez N, M, V (résultats réduits) avant calcul.")
         if non_rect:
@@ -940,6 +981,7 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
            "trame_x_m": trame_x, "trame_y_m": trame_y,
            "source": "robot", "cas_elu": comb_elu[0][0] if comb_elu and len(comb_elu) == 1 else None,
            "cas_els": comb_els[0][0] if comb_els and len(comb_els) == 1 else None,
+           "cas_non_lus": non_lus,
            "cas": [{"numero": n, "nom": nom} for n, nom, _, _ in cas],
            "hypotheses": ["Efforts : enveloppe des valeurs absolues sur 5 sections par barre.",
                           "lf = 0,7·l0 pour les poteaux (à adapter si nécessaire)."],

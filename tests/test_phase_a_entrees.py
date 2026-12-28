@@ -26,10 +26,12 @@ ELEMENTS = {
     "semelles": {"id": "S", "nom": "S", "axe": "A1", "a_poteau_cm": 30, "b_poteau_cm": 30, "ns_kn": 360, "nu_kn": 500,
                  "mx_knm": 0, "my_knm": 0},
     "voiles": {"id": "V", "nom": "V", "niveau": "RDC", "longueur_m": 3.0, "ep_cm": 20, "hauteur_m": 3.0, "n_kn": 600,
-               "m_knm": 50, "v_kn": 40},
+               "m_knm": 50, "v_kn": 0},
 }
-REQUIS = {"poteaux": ["a_cm", "b_cm", "lf_m", "nu_kn"], "poutres": ["b_cm", "h_cm", "mu_knm", "ms_knm"],
-          "semelles": ["a_poteau_cm", "b_poteau_cm", "ns_kn", "nu_kn"], "voiles": ["longueur_m", "ep_cm", "n_kn"]}
+REQUIS = {"poteaux": ["a_cm", "b_cm", "lf_m", "nu_kn", "mx_knm", "my_knm"],
+          "poutres": ["b_cm", "h_cm", "mu_knm", "ms_knm", "vu_kn"],
+          "semelles": ["a_poteau_cm", "b_poteau_cm", "ns_kn", "nu_kn", "mx_knm", "my_knm"],
+          "voiles": ["longueur_m", "ep_cm", "n_kn", "m_knm", "v_kn"]}
 MATERIAUX_UTILES = {"poteaux": ["fc28_mpa", "fe_mpa", "enrobage_poteau_mm"],
                     "poutres": ["fc28_mpa", "fe_mpa", "enrobage_poutre_mm", "fissuration"],
                     "semelles": ["fc28_mpa", "fe_mpa", "enrobage_semelle_mm", "sigma_sol_bar"], "voiles": ["fc28_mpa", "fe_mpa"]}

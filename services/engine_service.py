@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from common import DonneeManquante, choisir_barres, diametre_cadre_poteau, section_bar
+from statuts import avec_statut
 
 HERE = pathlib.Path(__file__).resolve().parent
 # BNAY_DATA : dossier de données inscriptible (fixé par le lanceur .exe)
@@ -353,6 +354,7 @@ class PoteauInput(BaseModel):
     mx_knm: float = 0.0
     my_knm: float = 0.0
     cover_mm: float
+    cas_non_lus: List[str] = []
 
 class PoutreInput(BaseModel):
     b_cm: float = Field(..., gt=10)
@@ -363,7 +365,9 @@ class PoutreInput(BaseModel):
     mu_knm: float = Field(..., ge=0)
     vu_kn: float = Field(0.0, ge=0)
     ms_knm: float = Field(..., ge=0, description="moment de service (kN.m)")
+    m_appui_knm: Optional[float] = Field(None, description="moment sur appui (kN.m) : signalé, pas encore calculé")
     fissuration: Fissuration
+    cas_non_lus: List[str] = []
 
 class SemelleInput(BaseModel):
     ns_kn: float = Field(..., gt=0, description="effort normal service (kN)")
@@ -376,6 +380,7 @@ class SemelleInput(BaseModel):
     fc28_mpa: float
     fe_mpa: float
     cover_mm: float
+    cas_non_lus: List[str] = []
 
 class SemelleFilanteInput(SemelleInput):
     longueur_m: float = 1.0
@@ -388,6 +393,7 @@ class VoileInput(BaseModel):
     n_kn: float = Field(..., gt=0)
     m_knm: float = 0.0
     v_kn: float = 0.0
+    cas_non_lus: List[str] = []
 
 class Niveau(BaseModel):
     nom: str
@@ -452,7 +458,7 @@ def poteau(inp: PoteauInput):
     ]
     res["flexion_composee"] = moment
     res.update(fc28_mpa=inp.fc28_mpa, fe_mpa=inp.fe_mpa, enrobage_mm=inp.cover_mm)   # repris par la note
-    return res
+    return avec_statut("poteaux", inp.model_dump(), res)
 
 def choisir_barres_poutre(as_requis_cm2: float, b_cm: float, enrobage_mm: float = 40.0, cadre_mm: float = 8.0) -> dict:
     """Aciers longitudinaux d'une poutre, constructibles sur chantier.
@@ -542,7 +548,7 @@ def poutre(inp: PoutreInput):
         audit_ligne("Mu = b d² σbc μ", res["mu"] * (inp.b_cm / 100.0) * d_m**2 * sigma_bc_elu(inp.fc28_mpa) * 1e6 / 1000.0, inp.mu_knm, 0.05),
         audit_ligne("As = Mu/(Z σs)", inp.mu_knm * 1000.0 / (res["z_m"] * sigma_s_elu(inp.fe_mpa) * 1e6) * 1e4, res["as_cm2"], 0.05),
     ]
-    return res
+    return avec_statut("poutres", inp.model_dump(), res)
 
 def _dimensionner_semelle(inp, unite: str):
     sigma_sol_pa = inp.sigma_sol_bar * 1e5  # bar -> Pa (1 bar = 0.1 MPa = 1e5 Pa)
@@ -632,7 +638,7 @@ def _dimensionner_semelle(inp, unite: str):
         audit_ligne("As = Nu (A-a)/(8 d σs)", nu_n * (A - a_m) / (8 * d_m * sigma_s_elu(inp.fe_mpa) * 1e6) * 1e4, as_x, 0.05),
         audit_ligne("Q × P = T (poids semelle)", A * B * h_m * 2.5, res["poids_T"], 0.05),
     ]
-    return res
+    return avec_statut("semelles", inp.model_dump(), res)
 
 @app.post("/semelle")
 def semelle(inp: SemelleInput):
@@ -649,8 +655,10 @@ def semelle_filante(inp: SemelleFilanteInput):
     as_par_m = nu_n * (A - a_m) / (8 * d_m * sigma_s_elu(inp.fe_mpa) * 1e6) * 1e4
     res["as_cm2_par_ml"] = round(as_par_m, 2)
     res["as_min_cm2_par_ml"] = round(max(3.3 * d_m, 1.6), 2)
+    if not (inp.Mx_knm or inp.My_knm):
+        res["avertissements"].append("Aucun moment pris en compte.")
     res["remarque"] = "Semelle filante : armatures inférieures par mètre linéaire, nappe continue ; chaînage longitudinal sur toute la longueur. (As,min ≥ 3,3 cm²/m usuel BET — à confirmer.)"
-    return res
+    return avec_statut("semelles", inp.model_dump(), res)
 
 @app.post("/voile")
 def voile(inp: VoileInput):
@@ -707,7 +715,7 @@ def voile(inp: VoileInput):
         "audit": [audit_ligne("σ = N/(e.L)", n_n / area / 1e6, sigma_c, 0.01),
                   audit_ligne("σ_extr = N/(e.L)+6M/(e.L²)", sig_max, sig_max, 0.01)],
     }
-    return res
+    return avec_statut("voiles", inp.model_dump(), res)
 
 def _du_tableau(table: dict, cle: str, nom: str):
     """Valeur d'un tableau du référentiel ; un choix inconnu est refusé, jamais remplacé."""
@@ -827,52 +835,6 @@ class LotInput(BaseModel):
     materiaux: Materiaux = Materiaux()
 
 
-def _verdict_poteau(r: dict) -> List[str]:
-    pb = []
-    if not r.get("applicable_b841", True):
-        pb.append("λ > 70 : méthode forfaitaire non applicable")
-    if (r.get("nu_rapport") or 0) > 1.0:
-        pb.append(f"Nu/Nu,lim = {r['nu_rapport']} > 1")
-    if r.get("section_suffisante") is False:
-        pb.append(f"As = {r['as_calculee_cm2']} cm² > 5 % B = {r['as_max_5pct_cm2']} cm² : section trop petite")
-    fc = r.get("flexion_composee") or {}
-    tm = fc.get("taux_utilisation_moment")
-    if fc.get("capacite_insuffisante"):
-        pb.append("section insuffisante en flexion composée (aucun moment repris sous Nu)")
-    elif isinstance(tm, (int, float)) and tm > 1.0:
-        pb.append(f"taux d'utilisation en flexion composée = {tm} > 1")
-    return pb
-
-
-def _verdict_poutre(r: dict) -> List[str]:
-    pb = []
-    if not (r.get("els") or {}).get("sigma_st_ok", True):
-        pb.append("σst ELS dépassée")
-    if not (r.get("effort_tranchant") or {}).get("tau_u_ok", True):
-        pb.append("τu > τu,lim")
-    if r.get("mode") != "simple":
-        pb.append("aciers comprimés nécessaires (μ > μlim)")
-    return pb
-
-
-def _verdict_semelle(r: dict) -> List[str]:
-    pb = []
-    if not r["poinconnement"]["ok"]:
-        pb.append("poinçonnement non vérifié")
-    if r.get("sigma_min_bar", 0) < 0:
-        pb.append("traction sous la semelle")
-    return pb
-
-
-def _verdict_voile(r: dict) -> List[str]:
-    pb = []
-    if not r.get("compression_ok", True):
-        pb.append("compression > 0,6 fc28")
-    if not r.get("tau_ok", True):
-        pb.append("τu > τu,lim")
-    return pb
-
-
 _MSG_VALIDATION = {
     "greater_than": "doit être supérieur à {gt}", "greater_than_equal": "doit être au moins égal à {ge}",
     "less_than": "doit être inférieur à {lt}", "less_than_equal": "doit être au plus égal à {le}",
@@ -936,7 +898,8 @@ def traiter_dalle(el: dict, m: "Materiaux", sortie: list) -> None:
                 res["treillis"] = {"designation": f"TS Ø{e['ts_diametre_mm']:g} maille {e['ts_maille_cm']:g} × {e['ts_maille_cm']:g} cm",
                                    "diametre_mm": e["ts_diametre_mm"], "maille_cm": e["ts_maille_cm"],
                                    "as_cm2_m": round(dalles.section_treillis_cm2_m(e["ts_diametre_mm"], e["ts_maille_cm"]), 2)}
-            ligne.update(resultat=res, statut="a_revoir", problemes=[DALLAGE_TERRE_PLEIN])
+            ligne.update(resultat=res, statut="a_revoir", problemes=[DALLAGE_TERRE_PLEIN],
+                         raisons=[{"code": "check_failed", "texte": DALLAGE_TERRE_PLEIN}])
         sortie.append(ligne)
         return
     manque += _manquants(e, ["g_sup_kn_m2", "q_kn_m2"])
@@ -964,7 +927,8 @@ def traiter_dalle(el: dict, m: "Materiaux", sortie: list) -> None:
             res["treillis"] = dalles.controle_treillis(res, e["ts_diametre_mm"], e["ts_maille_cm"])
             pb += [f"treillis {res['treillis']['designation']} : {c['nom']} non vérifié ({c['valeur']} / {c['limite']})"
                    for c in res["treillis"]["controles"] if not c["ok"]]
-        ligne.update(resultat=res, statut="a_revoir" if pb else "verifie", problemes=pb)
+        ligne.update(resultat=res, statut="a_revoir" if pb else "verifie", problemes=pb,
+                     raisons=[{"code": "check_failed", "texte": t} for t in pb])
     except ValidationError as err:
         ligne.update(statut="erreur", problemes=messages_validation(err))
     except ValueError as err:
@@ -978,7 +942,7 @@ def lot(inp: LotInput):
     m = inp.materiaux
     sorties = {"poteaux": [], "poutres": [], "semelles": [], "voiles": [], "dalles": []}
 
-    def traiter(famille: str, el: dict, requis: List[str], construire, calculer, verdict):
+    def traiter(famille: str, el: dict, requis: List[str], construire, calculer):
         ligne = {"id": el.get("id"), "nom": el.get("nom"), "niveau": el.get("niveau"),
                  "axe": el.get("axe"), "entree": el}
         manque = _manquants(el, requis) + _manquants(m.model_dump(), MATERIAUX_REQUIS[famille])
@@ -987,8 +951,7 @@ def lot(inp: LotInput):
         else:
             try:
                 res = calculer(construire(el))
-                pb = verdict(res)
-                ligne.update(resultat=res, statut="a_revoir" if pb else "verifie", problemes=pb)
+                ligne.update(resultat=res, **{k: res[k] for k in ("statut", "raisons", "problemes")})
             except DonneeManquante as e:
                 ligne.update({"statut": "incomplet", "problemes": [str(e)],
                               "raisons": [{"code": "missing_input", "texte": str(e)}]})
@@ -1001,32 +964,33 @@ def lot(inp: LotInput):
         sorties[famille].append(ligne)
 
     for el in inp.poteaux:
-        traiter("poteaux", el, ["a_cm", "b_cm", "lf_m", "nu_kn"],
+        traiter("poteaux", el, ["a_cm", "b_cm", "lf_m", "nu_kn", "mx_knm", "my_knm"],
                 lambda e: PoteauInput(a_cm=e["a_cm"], b_cm=e["b_cm"], lf_m=e["lf_m"], nu_kn=e["nu_kn"],
-                                      mx_knm=e.get("mx_knm") or 0.0, my_knm=e.get("my_knm") or 0.0,
+                                      mx_knm=e["mx_knm"], my_knm=e["my_knm"], cas_non_lus=e.get("cas_non_lus") or [],
                                       fc28_mpa=m.fc28_mpa, fe_mpa=m.fe_mpa, cover_mm=m.enrobage_poteau_mm),
-                poteau, _verdict_poteau)
+                poteau)
     for el in inp.poutres:
-        traiter("poutres", el, ["b_cm", "h_cm", "mu_knm", "ms_knm"],
+        traiter("poutres", el, ["b_cm", "h_cm", "mu_knm", "ms_knm", "vu_kn"],
                 lambda e: PoutreInput(b_cm=e["b_cm"], h_cm=e["h_cm"], mu_knm=e["mu_knm"],
-                                      vu_kn=e.get("vu_kn") or 0.0, ms_knm=e["ms_knm"],
+                                      vu_kn=e["vu_kn"], ms_knm=e["ms_knm"], m_appui_knm=e.get("m_appui_knm"),
+                                      cas_non_lus=e.get("cas_non_lus") or [],
                                       enrobage_mm=m.enrobage_poutre_mm, fc28_mpa=m.fc28_mpa,
                                       fe_mpa=m.fe_mpa, fissuration=m.fissuration),
-                poutre, _verdict_poutre)
+                poutre)
     for el in inp.semelles:
-        traiter("semelles", el, ["ns_kn", "nu_kn", "a_poteau_cm", "b_poteau_cm"],
+        traiter("semelles", el, ["ns_kn", "nu_kn", "mx_knm", "my_knm", "a_poteau_cm", "b_poteau_cm"],
                 lambda e: SemelleInput(ns_kn=e["ns_kn"], nu_kn=e["nu_kn"],
-                                       Mx_knm=e.get("mx_knm") or 0.0, My_knm=e.get("my_knm") or 0.0,
+                                       Mx_knm=e["mx_knm"], My_knm=e["my_knm"], cas_non_lus=e.get("cas_non_lus") or [],
                                        a_poteau_cm=e["a_poteau_cm"], b_poteau_cm=e["b_poteau_cm"],
                                        sigma_sol_bar=m.sigma_sol_bar, fc28_mpa=m.fc28_mpa,
                                        fe_mpa=m.fe_mpa, cover_mm=m.enrobage_semelle_mm),
-                semelle, _verdict_semelle)
+                semelle)
     for el in inp.voiles:
-        traiter("voiles", el, ["longueur_m", "ep_cm", "n_kn"],
+        traiter("voiles", el, ["longueur_m", "ep_cm", "n_kn", "m_knm", "v_kn"],
                 lambda e: VoileInput(longueur_m=e["longueur_m"], ep_cm=e["ep_cm"], n_kn=e["n_kn"],
-                                     m_knm=e.get("m_knm") or 0.0, v_kn=e.get("v_kn") or 0.0,
+                                     m_knm=e["m_knm"], v_kn=e["v_kn"], cas_non_lus=e.get("cas_non_lus") or [],
                                      fc28_mpa=m.fc28_mpa, fe_mpa=m.fe_mpa),
-                voile, _verdict_voile)
+                voile)
 
     for el in inp.dalles:
         traiter_dalle(el, m, sorties["dalles"])

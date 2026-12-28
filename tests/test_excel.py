@@ -12,7 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services")
 import engine_service as e  # noqa: E402
 import excel_report as x  # noqa: E402
 import robot_ossature as ro  # noqa: E402
-from donnees import MATERIAUX  # noqa: E402
+from donnees import MATERIAUX, sans_moment  # noqa: E402
 
 PROJET = {"projet": "Immeuble R+4 — Casablanca", "client": "SARL Exemple", "site": "Casablanca", "indice": "B"}
 
@@ -20,6 +20,12 @@ PROJET = {"projet": "Immeuble R+4 — Casablanca", "client": "SARL Exemple", "si
 @pytest.fixture(scope="module")
 def lot():
     o = ro.ossature_simulation()
+    return e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
+
+
+@pytest.fixture(scope="module")
+def lot_sans_moment():
+    o = sans_moment(ro.ossature_simulation())
     return e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
 
 
@@ -57,14 +63,14 @@ def test_semelles_colonnes_de_la_note_bureau(lot):
 def test_synthese_bilan(lot):
     ws = classeur(lot)["Synthèse"]
     valeurs = {r[0].value: [c.value for c in r[1:6]] for r in ws.iter_rows() if r[0].value in ("Poteaux", "Total")}
-    assert valeurs["Poteaux"] == [45, 45, 0, 0, 0]
-    assert valeurs["Total"] == [124, 124, 0, 0, 0]
+    assert valeurs["Poteaux"] == [45, 0, 45, 0, 0]
+    assert valeurs["Total"] == [124, 69, 55, 0, 0]
 
 
 def test_lignes_incompletes_et_a_revoir_gardent_la_raison():
     r = e.lot(e.LotInput(
         materiaux=MATERIAUX,
-        poteaux=[{"id": "P2", "nom": "P2", "a_cm": 20, "b_cm": 20, "lf_m": 2.1, "nu_kn": 4000}],
+        poteaux=[{"id": "P2", "nom": "P2", "a_cm": 20, "b_cm": 20, "lf_m": 2.1, "nu_kn": 4000, "mx_knm": 0, "my_knm": 0}],
         voiles=[{"id": "V1", "nom": "V1", "niveau": "RDC", "longueur_m": 4, "ep_cm": 18, "n_kn": None}],
     ))
     wb = classeur(r)
@@ -89,7 +95,8 @@ def test_endpoint_excel_et_telechargement(tmp_path, monkeypatch, lot):
 
 
 # ---------- métré béton et acier ----------
-def test_metre_cas_calcule_a_la_main(lot):
+def test_metre_cas_calcule_a_la_main(lot_sans_moment):
+    lot = lot_sans_moment
     import metre as M
     m = M.metre(lot)
     p = next(l for l in m["lignes"] if l["famille"] == "poteaux" and l["nom"] == "P A1" and l["niveau"] == "RDC")
@@ -135,7 +142,7 @@ def test_feuilles_metre_dans_le_classeur(lot):
 
 def test_plans_un_detail_par_element():
     import plans_ferraillage as pf
-    o = ro.ossature_simulation()
+    o = sans_moment(ro.ossature_simulation())
     lot_ = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
     _, par_type = pf.dessiner_plans(lot_, PROJET, {}, o["trame_x_m"], o["trame_y_m"])
     _, par_el = pf.dessiner_plans(lot_, PROJET, {}, o["trame_x_m"], o["trame_y_m"], par_element=True)

@@ -64,10 +64,11 @@ def test_simulation_comptes_et_descente_de_charges():
 
 # ---------- calcul en lot ----------
 def test_lot_simulation_tout_verifie():
+    # 45 poteaux avec Mx et My et 10 voiles avec V : efforts non repris par le ferraillage, donc à revoir
     o = ro.ossature_simulation()
     r = e.lot(e.LotInput(**{k: o[k] for k in ("poteaux", "poutres", "semelles", "voiles")}, materiaux=MATERIAUX))
     assert r["resume"]["total"] == 124
-    assert r["resume"]["verifie"] == 124
+    assert r["resume"]["verifie"] == 69 and r["resume"]["a_revoir"] == 55
     p = next(l for l in r["poteaux"] if l["nom"] == "P B2" and l["niveau"] == "RDC")
     assert 0 < p["resultat"]["nu_rapport"] < 1
 
@@ -77,10 +78,10 @@ def test_lot_signale_les_elements_incomplets_et_hors_domaine():
         materiaux=MATERIAUX,
         poteaux=[
             {"id": "P1", "nom": "P1", "a_cm": None, "b_cm": 30, "lf_m": 2.1, "nu_kn": 900},   # section non lue
-            {"id": "P2", "nom": "P2", "a_cm": 20, "b_cm": 20, "lf_m": 2.1, "nu_kn": 4000},    # surchargé
+            {"id": "P2", "nom": "P2", "a_cm": 20, "b_cm": 20, "lf_m": 2.1, "nu_kn": 4000, "mx_knm": 0, "my_knm": 0},    # surchargé
         ],
         voiles=[{"id": "V1", "nom": "V1", "longueur_m": 4, "ep_cm": 18, "n_kn": None}],    # efforts à saisir
-        poutres=[{"id": "B1", "nom": "B1", "b_cm": 5, "h_cm": 50, "mu_knm": 100, "ms_knm": 100 / 1.5}],          # b hors domaine
+        poutres=[{"id": "B1", "nom": "B1", "b_cm": 5, "h_cm": 50, "mu_knm": 100, "ms_knm": 100 / 1.5, "vu_kn": 0}],          # b hors domaine
     ))
     statuts = {l["id"]: l["statut"] for fam in ("poteaux", "voiles", "poutres") for l in r[fam]}
     assert statuts == {"P1": "incomplet", "P2": "a_revoir", "V1": "incomplet", "B1": "erreur"}
@@ -187,7 +188,7 @@ def test_poteau_section_trop_petite_est_signalee():
 
 
 def test_lot_erreurs_de_saisie_en_clair():
-    r = e.lot(e.LotInput(poutres=[{"id": "B1", "nom": "B1", "b_cm": 5, "h_cm": 50, "mu_knm": 100, "ms_knm": 100 / 1.5}], materiaux=MATERIAUX))
+    r = e.lot(e.LotInput(poutres=[{"id": "B1", "nom": "B1", "b_cm": 5, "h_cm": 50, "mu_knm": 100, "ms_knm": 100 / 1.5, "vu_kn": 0}], materiaux=MATERIAUX))
     assert r["poutres"][0]["problemes"] == ["b_cm doit être supérieur à 10"]
 
 

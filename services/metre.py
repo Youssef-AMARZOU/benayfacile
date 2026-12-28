@@ -21,7 +21,7 @@ import math
 from collections import OrderedDict
 from typing import Dict, List, Optional
 
-from common import CATEGORIES_POUTRE, aire_polygone
+from common import CATEGORIES_POUTRE, NOMS_FAMILLE, aire_polygone
 from plans_ferraillage import nomenclature, poids_ml
 
 LONGUEUR_COMMERCIALE_M = 12.0   # longueur usuelle des barres HA livrées au Maroc ; paramètre, pas une valeur normative
@@ -169,6 +169,8 @@ def metre(lot: dict, longueur_commerciale_m: float = LONGUEUR_COMMERCIALE_M) -> 
     non_comptes = list(OrderedDict.fromkeys(nc for liste in nomen["types"].values() for t in liste
                                             for nc in t.get("non_comptes") or []))
     beton_arme = sum(x["beton_m3"] or 0 for x in lignes if x["acier_kg"] is not None)
+    exclus = [f"{NOMS_FAMILLE[x['famille']]} {x['nom']}" + (f" ({x['niveau']})" if x["niveau"] else "")
+              for x in lignes if x["acier_kg"] is None]
     return {
         "lignes": lignes, "familles": familles,
         "par_diametre_usage": list(par_du.values()), "par_diametre": list(par_d.values()),
@@ -186,7 +188,8 @@ def metre(lot: dict, longueur_commerciale_m: float = LONGUEUR_COMMERCIALE_M) -> 
             f"Barres commerciales de {longueur_commerciale_m:g} m : longueur totale / {longueur_commerciale_m:g}, "
             "arrondi supérieur, sans optimisation des chutes.",
             "Épingles : non prévues par les dispositions constructives retenues ; à ajouter si l'ingénieur en dispose.",
-            "Éléments non vérifiés : béton compté, acier non compté (ferraillage à reprendre).",
+            "Éléments non vérifiés : béton compté, acier non compté (ferraillage à reprendre)"
+            + (f" : {', '.join(exclus)}." if exclus else "."),
             "Dalles : béton = surface du contour × épaisseur ; nappes inférieures sur le contour − 2 enrobages, "
             "crochets de 10 Ø compris.",
         ] + non_comptes,

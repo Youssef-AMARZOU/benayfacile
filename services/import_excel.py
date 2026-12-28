@@ -48,6 +48,7 @@ FEUILLES: Dict[str, List[Colonne]] = {
         ("mu_knm", "Mu ELU (kN.m)", True, True, ("mu", "m elu", "moment elu")),
         ("ms_knm", "Ms ELS (kN.m)", False, True, ("ms", "m els", "moment els")),
         ("vu_kn", "Vu ELU (kN)", False, True, ("vu", "v elu", "effort tranchant", "tranchant")),
+        ("m_appui_knm", "M sur appui ELU (kN.m)", False, True, ("m appui", "m sur appui", "moment sur appui")),
         ("categorie", "Catégorie (poutre, longrine, chaînage)", False, False, ("categorie", "nature", "type")),
     ],
     "semelles": [
@@ -72,6 +73,11 @@ FEUILLES: Dict[str, List[Colonne]] = {
         ("v_kn", "V ELU (kN)", False, True, ("v", "v elu", "effort tranchant")),
     ],
 }
+# Cas du projet qui ne sont pas couverts par les efforts saisis : signalés sur chaque élément concerné.
+for _colonnes in FEUILLES.values():
+    _colonnes.append(("cas_non_lus", "Cas non vérifiés (séparés par ;)", False, False, ("cas non verifies", "cas non lus")))
+# Efforts dont le signe a un sens : gardés tels que saisis.
+SIGNES = {"nu_kn", "ns_kn", "n_kn", "mx_knm", "my_knm", "m_knm", "v_kn", "m_appui_knm"}
 TITRES = {"poteaux": "Poteaux", "poutres": "Poutres", "semelles": "Semelles", "voiles": "Voiles"}
 TRAME = "Trame"
 
@@ -108,8 +114,8 @@ def creer_modele() -> bytes:
         ("", False),
         ("1. Remplissez une feuille par famille : Poteaux, Poutres, Semelles, Voiles (une ligne par élément).", False),
         ("2. Unités imposées : cm pour les sections, m pour les longueurs, kN et kN.m pour les efforts.", False),
-        ("3. Efforts de calcul : ELU (1,35 G + 1,5 Q) et ELS (G + Q), en valeur absolue, comme dans Robot.", False),
-        ("4. Colonnes en gras : obligatoires. Une ligne incomplète est importée puis signalée « Incomplet ».", False),
+        ("3. Efforts de calcul : ELU (1,35 G + 1,5 Q) et ELS (G + Q), avec leur signe ; N > 0 en compression.", False),
+        ("4. Colonnes en gras : obligatoires. Une ligne incomplète est importée puis signalée « Incomplet » ; un moment nul se saisit 0.", False),
         ("5. lf vide : 0,7 × hauteur d'étage (poteau encastré en pied, BAEL B.8.3,31).", False),
         ("6. Feuille Trame (facultative) : positions des files en mètres, pour le plan de fondation DXF.", False),
         ("7. Vous pouvez coller les tableaux de résultats de Robot : gardez les en-têtes de ce modèle.", False),
@@ -131,7 +137,7 @@ def creer_modele() -> bytes:
             c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
             lettre = c.column_letter
             ws.column_dimensions[lettre].width = max(12, len(entete) + 3)
-            if nombre:   # garde-fou à la saisie : nombre ≥ 0
+            if nombre and colonnes[j - 1][0] not in SIGNES:   # garde-fou à la saisie : nombre ≥ 0
                 dv = DataValidation(type="decimal", operator="greaterThanOrEqual", formula1="0", allow_blank=True,
                                     showErrorMessage=True, errorTitle="Valeur invalide",
                                     error="Saisissez un nombre positif, dans l'unité de la colonne.")
@@ -208,22 +214,18 @@ def lire_classeur(octets: bytes) -> dict:
                     except (TypeError, ValueError):
                         remarques.append(f"{ws.title}, ligne {i} : « {entete} » n'est pas un nombre ({v!r}).")
                         el[k] = None
-                    if el[k] is not None and el[k] < 0 and k != "ns_fut_m":   # une cote peut être négative
-                        el[k] = abs(el[k])     # efforts en valeur absolue, comme la lecture Robot
+                    if k == "vu_kn" and el[k] is not None:
+                        el[k] = abs(el[k])     # poutre : les cadres sont les mêmes pour les deux sens de V
                 else:
                     el[k] = None if v is None else str(v).strip() or None
             nom = el.get("nom") or f"{TITRES[cle][:-1]} ligne {i}"
             el["nom"] = nom
             el["id"] = f"X-{cle}-{i}"
+            el["cas_non_lus"] = [c.strip() for c in re.split(r"[;\n]", el.get("cas_non_lus") or "") if c.strip()]
             # valeurs par défaut documentées dans « Lisez-moi »
             if cle == "poteaux":
                 if el.get("lf_m") is None and el.get("hauteur_m"):
                     el["lf_m"] = round(COEF_LF * el["hauteur_m"], 2)
-                el["mx_knm"] = el.get("mx_knm") or 0.0
-                el["my_knm"] = el.get("my_knm") or 0.0
-            if cle == "semelles":
-                el["mx_knm"] = el.get("mx_knm") or 0.0
-                el["my_knm"] = el.get("my_knm") or 0.0
             if cle == "poutres":
                 texte = el.pop("categorie", None)
                 if texte:
@@ -279,7 +281,7 @@ def lire_classeur(octets: bytes) -> dict:
         "niveaux": niveaux_vus or [nom_niveau(0)],
         "trame_x_m": sorted(set(trame_x)), "trame_y_m": sorted(set(trame_y)),
         "source": "excel", "remarques": remarques,
-        "hypotheses": ["Données saisies dans le classeur importé ; efforts pris en valeur absolue.",
+        "hypotheses": ["Données saisies dans le classeur importé ; efforts pris avec leur signe.",
                        "lf = 0,7 × hauteur d'étage quand la colonne lf est vide."],
         "resume": {k: len(oss[k]) for k in ("poteaux", "poutres", "semelles", "voiles")},
     })

@@ -32,6 +32,7 @@ import pathlib
 
 from tex_mathml import mathml
 from common import CATEGORIES_POUTRE, ROLES_POTEAU, cote_niveau
+from statuts import est_verifie
 
 POLICES = pathlib.Path(__file__).resolve().parent / "polices"
 
@@ -156,38 +157,17 @@ FISSURATION = {"peu_prejudiciable": "peu préjudiciable", "prejudiciable": "pré
 
 # ───────────────────────── vérifications et types ─────────────────────────
 
-def ok_poteau(p: dict) -> bool:
-    fc = p.get("flexion_composee") or {}
-    tm = fc.get("taux_utilisation_moment")
-    return ((p.get("nu_rapport") or 0) <= 1 and p.get("section_suffisante", True) is not False
-            and p.get("applicable_b841", True) is not False and not fc.get("capacite_insuffisante")
-            and not (isinstance(tm, (int, float)) and tm > 1))
-
-
-def ok_poutre(p: dict) -> bool:
-    return ((p.get("els") or {}).get("sigma_st_ok", True) and (p.get("effort_tranchant") or {}).get("tau_u_ok", True)
-            and p.get("mode", "simple") == "simple")
-
-
-def ok_semelle(s: dict) -> bool:
-    return bool((s.get("poinconnement") or {}).get("ok", True)) and (s.get("sigma_min_bar") or 0) >= 0
-
-
-def ok_voile(v: dict) -> bool:
-    return bool(v.get("compression_ok", True)) and bool(v.get("tau_ok", True))
-
-
 def _nom(e: dict, i: int, prefixe: str) -> str:
     return f"{e.get('nom')}{' (' + e['niveau'] + ')' if e.get('niveau') else ''}" if e.get("nom") else f"{prefixe}{i + 1}"
 
 
-def grouper(elements: List[dict], cle, prefixe: str, verif) -> List[dict]:
+def grouper(elements: List[dict], cle, prefixe: str) -> List[dict]:
     groupes: "OrderedDict[tuple, dict]" = OrderedDict()
     for i, e in enumerate(elements):
         g = groupes.setdefault(cle(e), {"elements": [], "noms": [], "ok": True})
         g["elements"].append(e)
         g["noms"].append(_nom(e, i, prefixe))
-        g["ok"] = g["ok"] and verif(e)
+        g["ok"] = g["ok"] and est_verifie(e)
     out = []
     for n, g in enumerate(groupes.values(), start=1):
         g["code"] = f"{prefixe}{n}"
@@ -195,7 +175,7 @@ def grouper(elements: List[dict], cle, prefixe: str, verif) -> List[dict]:
     return out
 
 
-def grouper_par(elements: List[dict], champ: str, table: dict, defaut: str, cle, verif) -> List[dict]:
+def grouper_par(elements: List[dict], champ: str, table: dict, defaut: str, cle) -> List[dict]:
     """Types regroupés par catégorie (poutre / longrine / chaînage, poteau / fût), chacun avec son préfixe."""
     cats: "OrderedDict[str, List[dict]]" = OrderedDict()
     for e in elements:
@@ -203,7 +183,7 @@ def grouper_par(elements: List[dict], champ: str, table: dict, defaut: str, cle,
     out = []
     for c in sorted(cats, key=list(table).index):
         pre = table[c]["prefixe"]
-        for t in grouper(cats[c], cle, pre, verif):
+        for t in grouper(cats[c], cle, pre):
             t["prefixe"], t["categorie"] = pre, c
             out.append(t)
     return out
@@ -643,7 +623,7 @@ def section_poteaux(liste: List[dict], m: dict) -> str:
     if not liste:
         return "".join(out + ["<p>Aucun poteau calculé.</p>"])
     types = grouper_par(liste, "role", ROLES_POTEAU, "poteau",
-                        lambda p: (p.get("a_cm"), p.get("b_cm"), (p.get("ferraillage") or {}).get("choix")), ok_poteau)
+                        lambda p: (p.get("a_cm"), p.get("b_cm"), (p.get("ferraillage") or {}).get("choix")))
     if any(t["categorie"] == "fut" for t in types):
         out.append("<p>Les fûts (F), tronçons de poteau entre la semelle et le plancher bas, sont justifiés comme les poteaux, "
                    "avec la longueur de flambement de leur propre hauteur.</p>")
@@ -704,7 +684,7 @@ def section_poutres(liste: List[dict], m: dict) -> str:
     if not liste:
         return "".join(out + ["<p>Aucune poutre calculée.</p>"])
     types = grouper_par(liste, "categorie", CATEGORIES_POUTRE, "poutre",
-                        lambda p: (p.get("b_cm"), p.get("h_cm"), (p.get("ferraillage") or {}).get("choix")), ok_poutre)
+                        lambda p: (p.get("b_cm"), p.get("h_cm"), (p.get("ferraillage") or {}).get("choix")))
     autres = [CATEGORIES_POUTRE[c]["pluriel"].lower() + f" ({CATEGORIES_POUTRE[c]['prefixe']})"
               for c in ("longrine", "chainage") if any(t["categorie"] == c for t in types)]
     if autres:
@@ -765,7 +745,7 @@ def section_semelles(liste: List[dict], m: dict) -> str:
            EQ(r"N_u \le 0{,}045 \, u_c \, h \, \frac{f_{c28}}{\gamma_b}")]
     if not liste:
         return "".join(out + ["<p>Aucune semelle calculée.</p>"])
-    types = grouper(liste, lambda s: (s.get("A_m"), s.get("B_m"), s.get("H_m"), s.get("acier_x"), s.get("acier_y")), "S", ok_semelle)
+    types = grouper(liste, lambda s: (s.get("A_m"), s.get("B_m"), s.get("H_m"), s.get("acier_x"), s.get("acier_y")), "S")
 
     def ns_fut(t):
         zs = sorted({round((e.get("fut") or {}).get("z_haut_m"), 3) for e in t["elements"]
@@ -815,7 +795,7 @@ def section_voiles(liste: List[dict], m: dict) -> str:
            EQ(r"\sigma = \frac{N}{e \, L} \pm \frac{6 \, M}{e \, L^2} \;,\qquad \sigma_{\max} \le 0{,}6 \, f_{c28} \;,\qquad \tau_u = \frac{V}{e \, L}")]
     if not liste:
         return "".join(out + ["<p>Aucun voile calculé.</p>"])
-    types = grouper(liste, lambda v: (v.get("longueur_m"), v.get("ep_cm"), round(v.get("as_rive_cm2") or 0, 1)), "V", ok_voile)
+    types = grouper(liste, lambda v: (v.get("longueur_m"), v.get("ep_cm"), round(v.get("as_rive_cm2") or 0, 1)), "V")
     lignes = []
     for t in types:
         e = max(t["elements"], key=lambda v: v.get("sigma_max_mpa") or 0)
@@ -1040,15 +1020,23 @@ def quantites(inp: dict) -> str:
     return "".join(out)
 
 
+def motif_sans_valeur(texte: str) -> str:
+    """La raison sans ses valeurs entre parenthèses, propres à un élément : les éléments de même raison se regroupent."""
+    return re.sub(r" \([^()]*\d[^()]*\)", "", texte)
+
+
 def conclusion(inp: dict, bur: dict, date: str) -> str:
-    reserves = []
-    for fam, verif, nom in (("poteaux", ok_poteau, "Poteau"), ("poutres", ok_poutre, "Poutre"),
-                            ("semelles_isolees", ok_semelle, "Semelle"), ("voiles", ok_voile, "Voile"),
+    reserves, motifs = [], OrderedDict()
+    for fam, verif, nom in (("poteaux", est_verifie, "Poteau"), ("poutres", est_verifie, "Poutre"),
+                            ("semelles_isolees", est_verifie, "Semelle"), ("voiles", est_verifie, "Voile"),
                             ("dalles", lambda d: bool(d.get("verifie")), "Dalle"), ("balcons", lambda b: bool(b.get("verifie")), "Balcon"),
                             ("planchers", lambda p: bool(p.get("verifie")), "Plancher")):
         for i, e in enumerate(inp.get(fam) or []):
             if not verif(e):
-                reserves.append(f"{nom} {_nom(e, i, nom[0])}")
+                qui = f"{nom} {_nom(e, i, nom[0])}"
+                reserves.append(qui)
+                for t in e.get("problemes") or []:
+                    motifs.setdefault(motif_sans_valeur(t), []).append(qui)
     lignes_audit, alertes = 0, []
     for fam, nom in (("poteaux", "Poteau"), ("poutres", "Poutre"), ("semelles_isolees", "Semelle"), ("voiles", "Voile"),
                      ("dalles", "Dalle"), ("balcons", "Balcon"), ("planchers", "Plancher")):
@@ -1066,7 +1054,8 @@ def conclusion(inp: dict, bur: dict, date: str) -> str:
                    + ("toutes sont conformes.</p>" if not alertes else f"{len(alertes)} présentent un écart (voir ci-dessus).</p>"))
     if reserves:
         out.append('<div class="reserve"><b>Réserves.</b> Les éléments suivants ne sont pas vérifiés ; ils devront être '
-                   f"redimensionnés avant l'établissement des plans d'exécution : {esc(liste_noms(reserves, 20))}.</div>")
+                   f"redimensionnés avant l'établissement des plans d'exécution : {esc(liste_noms(reserves, 20))}."
+                   + "".join(f"<br>{esc(liste_noms(noms, 20))} : {esc(m)}." for m, noms in motifs.items()) + "</div>")
         out.append("<p>Sous réserve de la reprise de ces éléments, les autres éléments étudiés satisfont aux vérifications "
                    "présentées dans cette note.</p>")
     else:

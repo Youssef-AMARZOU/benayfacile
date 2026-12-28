@@ -469,6 +469,13 @@ const PROBLEMES_EN = [
   [/^σst ELS dépassée$/, () => 'SLS σst exceeded'], [/^aciers comprimés nécessaires \(μ > μlim\)$/, () => 'compression steel needed (μ > μlim)'],
   [/^poinçonnement non vérifié$/, () => 'punching shear not verified'], [/^traction sous la semelle$/, () => 'tension under the footing'],
   [/^compression > 0,6 fc28$/, () => 'compression > 0.6 fc28'], [/^donnée manquante : (.+)$/, m => `missing input: ${m[1]}`],
+  [/^le ferraillage ne tient pas compte du moment \((.+), (.+)\)$/, m => `the reinforcement does not account for the moment (${m[1]}, ${m[2]})`],
+  [/^flexion déviée \(Mx et My non nuls\) : à justifier$/, () => 'biaxial bending (Mx and My both non-zero): to be justified'],
+  [/^les aciers horizontaux ne tiennent pas compte de l'effort tranchant \((.+)\)$/, m => `the horizontal steel does not account for the shear force (${m[1]})`],
+  [/^moment sur appui de (.+) kN·m : aciers supérieurs non calculés$/, m => `support moment of ${m[1]} kN·m: top steel not designed`],
+  [/^Cas de charge non vérifiés : (.+)\. Tous les éléments restent .+$/, m => `Load cases not checked: ${m[1]}. Every element stays “to review” until they are taken into account.`],
+  [/^cas de charge non vérifiés : (.+)$/, m => `load cases not checked: ${m[1]}`],
+  [/^σmax = (.+) bar > σsol = (.+) bar$/, m => `σmax = ${m[1]} bar > σsoil = ${m[2]} bar`],
   [/^calcul impossible : (.+)$/, m => `calculation failed: ${m[1]}`],
 ];
 

@@ -39,7 +39,7 @@ import ezdxf
 from ezdxf.enums import TextEntityAlignment
 from ezdxf.units import MM
 
-from common import (CATEGORIES_POUTRE, ROLES_POTEAU, cote_niveau, diametre_cadre_poteau, exiger_donnee, indice_file, lettre_file,  # noqa: F401
+from common import (CATEGORIES_POUTRE, NOMS_FAMILLE, ROLES_POTEAU, cote_niveau, diametre_cadre_poteau, exiger_donnee, indice_file, lettre_file,  # noqa: F401
                     rang_niveau, trier_niveaux)
 
 # ───────────────────────── aciers ─────────────────────────
@@ -504,6 +504,24 @@ class Dessin:
         self.texte("Non dessinés : à reprendre avant exécution", x + 3, y + h - 5, 2.6, BL, "ACIER_LONG")
         for i, t in enumerate(lignes):
             self.texte(t, x + 3, y + h - 9 - 3.6 * i, 2.0, BL, "TEXTE")
+
+
+def planches_non_executables(D: Dessin, ecartes: List[dict]) -> List[dict]:
+    """Table de tous les éléments exclus des plans de ferraillage, avec leur raison ; suite sur d'autres planches au besoin."""
+    lignes = [{"element": f"{NOMS_FAMILLE[e['famille']]} {e.get('nom')}" + (f" ({e['niveau']})" if e.get("niveau") else ""),
+               "raison": e.get("raison") or e.get("statut") or "statut inconnu", "mention": "NON EXÉCUTABLE"} for e in ecartes]
+    h, largeurs = 5.0, (110, 600, 60)
+    maxi = int(largeurs[1] / 1.7)                              # caractères de 2 mm qui tiennent dans la colonne
+    i = 0
+    while i < len(lignes):
+        P = Planche(D, "Éléments non exécutables" + (" (suite)" if i else ""),
+                    "Exclus des plans de ferraillage : à reprendre avant exécution", (sum(largeurs), 100))
+        n = int((P.cy - P.bas) / h) - 1                        # sous le titre, au-dessus du cartouche
+        D.tableau(P.cx, P.cy, ("Élément", "Raison", "Mention"), largeurs,
+                  [(l["element"], l["raison"] if len(l["raison"]) <= maxi else l["raison"][:maxi - 1] + "…", l["mention"])
+                   for l in lignes[i:i + n]], h)
+        i += n
+    return lignes
 
 
 def _liste_elements(elements: List[str], largeur_car: int = 60) -> List[str]:
@@ -1542,6 +1560,7 @@ def dessiner_plans(lot: dict, projet: dict, bureau: Optional[dict], trame_x: Seq
     files = plans_poteaux.files_poteaux(lot, types)       # après la nomenclature : les numéros historiques ne changent pas
     plans_poteaux.planches_tableau_poteaux(D, files, types, mat)
     plans_poteaux.planches_elevation_poteaux(D, files, types, lot, trame_x, trame_y)
+    non_executables = planches_non_executables(D, ecartes)
     plans_garde.page_de_garde(D, lot, projet, bureau or {}, len(ecartes))
     presentations(D)
     resume = {
@@ -1552,7 +1571,7 @@ def dessiner_plans(lot: dict, projet: dict, bureau: Optional[dict], trame_x: Seq
         "planches_fondation": n_fondation, "coupes_dallage": coupes["n"],
         "types": {fam: len(liste) for fam, liste in types.items()},
         "elements_dessines": sum(len(t["lignes"]) for liste in types.values() for t in liste),
-        "elements_non_dessines": len(ecartes),
+        "elements_non_dessines": len(ecartes), "non_executables": non_executables,
         "poteaux_sans_axe": len(files["sans_axe"]),
         "poids_total_kg": nomen["poids_total_kg"],
         "par_diametre_kg": nomen["par_diametre_kg"],

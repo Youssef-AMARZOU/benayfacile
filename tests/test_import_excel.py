@@ -50,24 +50,50 @@ def test_aller_retour_meme_resultat_que_la_lecture_directe():
     assert importe["resume"] == direct["resume"] and importe["remarques"] == []
     assert importe["trame_x_m"] == [0, 6, 12] and importe["trame_y_m"] == [0, 5, 10]
     a, b = lot(direct), lot(importe)
-    assert b["resume"] == a["resume"] == {"total": 124, "verifie": 124, "a_revoir": 0, "incomplet": 0, "erreur": 0}
+    assert b["resume"] == a["resume"] == {"total": 124, "verifie": 69, "a_revoir": 55, "incomplet": 0, "erreur": 0}
     for fam in ("poteaux", "poutres", "semelles", "voiles"):
         assert [l["resultat"] for l in b[fam]] == [l["resultat"] for l in a[fam]]
     # et les plans DXF complets, plan de fondation compris
     doc, res = pf.dessiner_plans(b, {"projet": "Import"}, {}, importe["trame_x_m"], importe["trame_y_m"])
-    assert res["planches"][0] == "Plan de fondation" and res["elements_dessines"] == 124
+    assert res["planches"][0] == "Plan de fondation" and res["elements_dessines"] == 69
     assert not doc.audit().has_errors
 
 
 def test_entetes_tolerants_et_nombres_au_format_francais():
     wb = Workbook(); ws = wb.active; ws.title = "POTEAUX"
-    ws.append(["Repère", "NU (kN)", "a", "B (cm)", "Hauteur", "Mx"])
-    ws.append(["P1", "1 711,2", 40, 40, 3, -51.3])                     # texte français, moment négatif
+    ws.append(["Repère", "NU (kN)", "a", "B (cm)", "Hauteur", "Mx", "My"])
+    ws.append(["P1", "1 711,2", 40, 40, 3, -51.3, 0])                  # texte français, moment négatif ; My = 0 saisi
     flux = io.BytesIO(); wb.save(flux)
     oss = ix.lire_classeur(flux.getvalue())
     p = oss["poteaux"][0]
-    assert (p["nom"], p["nu_kn"], p["a_cm"], p["b_cm"], p["lf_m"], p["mx_knm"]) == ("P1", 1711.2, 40, 40, 2.1, 51.3)
-    assert lot(oss)["resume"]["verifie"] == 1
+    assert (p["nom"], p["nu_kn"], p["a_cm"], p["b_cm"], p["lf_m"], p["mx_knm"]) == ("P1", 1711.2, 40, 40, 2.1, -51.3)
+    assert lot(oss)["resume"]["a_revoir"] == 1
+
+
+@pytest.mark.parametrize("famille, entete, cle", [("Poteaux", "Mx", "mx_knm"), ("Poteaux", "My", "my_knm"), ("Semelles", "Mx", "mx_knm")])
+def test_excel_cellule_vide_reste_vide(famille, entete, cle):
+    """Une cellule vide n'est pas un moment nul : l'élément est incomplet et la donnée nommée."""
+    ligne = {"Nom": "E1", "a": 40, "b": 40, "Hauteur": 3, "Nu": 900, "Mx": 0, "My": 0} if famille == "Poteaux" else \
+            {"Nom": "E1", "a poteau (cm)": 40, "b poteau (cm)": 40, "Ns": 600, "Nu": 900, "Mx": 0, "My": 0}
+    ligne[entete] = None
+    wb = Workbook(); ws = wb.active; ws.title = famille
+    ws.append(list(ligne)); ws.append(list(ligne.values()))
+    flux = io.BytesIO(); wb.save(flux)
+    oss = ix.lire_classeur(flux.getvalue())
+    assert oss[famille.lower()][0][cle] is None
+    l = lot(oss)[famille.lower()][0]
+    assert l["statut"] == "incomplet" and l["problemes"] == [f"donnée manquante : {cle}"]
+
+
+def test_excel_garde_signes_moment_d_appui_et_cas_non_lus():
+    wb = Workbook(); ws = wb.active; ws.title = "Poutres"
+    ws.append(["Nom", "b", "h", "Portée", "Mu", "Ms", "Vu", "M sur appui", "Cas non vérifiés"])
+    ws.append(["Pt1", 25, 50, 5, 80, 58, -60, -80, "SISMIQUE X ; VENT 1"])
+    flux = io.BytesIO(); wb.save(flux)
+    oss = ix.lire_classeur(flux.getvalue())
+    p = oss["poutres"][0]
+    assert (p["vu_kn"], p["m_appui_knm"], p["cas_non_lus"]) == (60, -80, ["SISMIQUE X", "VENT 1"])
+    assert [r["code"] for r in lot(oss)["poutres"][0]["raisons"]] == ["support_moment_ignored", "combination_unread"]
 
 
 def test_valeur_illisible_signalee_et_jamais_devinee():

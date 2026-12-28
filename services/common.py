@@ -154,6 +154,8 @@ def cote_niveau(z, ascii_seul: bool = False) -> str:
 # des fondations) ou un « chaînage » (ne porte pas de plancher : sous un mur, en rive…). Un tronçon
 # de poteau sous le plancher bas, entre la semelle et ce plancher, est un « fût » (amorce de poteau).
 
+NOMS_FAMILLE = {"poteaux": "Poteau", "poutres": "Poutre", "semelles": "Semelle", "voiles": "Voile", "dalles": "Dalle"}
+
 CATEGORIES_POUTRE = {
     "poutre": {"prefixe": "Pt", "libelle": "Poutre", "pluriel": "Poutres"},
     "longrine": {"prefixe": "L", "libelle": "Longrine", "pluriel": "Longrines"},

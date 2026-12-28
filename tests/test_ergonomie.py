@@ -143,7 +143,7 @@ def remplir(p, valeurs):
 
 def poteau(p):
     aller(p, "poteau")
-    remplir(p, {"#p-a": 30, "#p-b": 30, "#p-lf": 3, "#p-nu": 950})
+    remplir(p, {"#p-a": 30, "#p-b": 30, "#p-lf": 3, "#p-nu": 950, "#p-mx": 0, "#p-my": 0})
     p.click("#p-calc")
     p.wait_for_selector("#p-res .guide-verdict")
 
