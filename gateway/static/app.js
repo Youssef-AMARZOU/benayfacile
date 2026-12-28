@@ -756,7 +756,7 @@ ${field('p-enrobage', "Enrobage (mm)", 30)}
           resEl.innerHTML = VERDICTS.poteau(r) + kv([
             ['λ (lf/i)', r.lambda], ['α', r.alpha], ['Nu,lim', r.nu_lim_kn_avec_as_fournie + ' kN'],
             ['Rapport Nu/Nu,lim', r.nu_rapport, true], ['As calc.', r.as_calculee_cm2 + ' cm²'],
-            ['Ferraillage', r.ferraillage?.choix, true], ['MRd (flexion composée)', (fc.moment_capable_knm ?? '—') + ' kN.m'],
+            ['Ferraillage', r.ferraillage?.choix, true], ['MRd (flexion composée)', `Mx : ${fc.mrdx_knm ?? '—'} · My : ${fc.mrdy_knm ?? '—'} kN.m`],
             ['Taux util. moment', fc.taux_utilisation_moment ?? '—'],
           ]) + notes(r.notes) + warns(r.warn ? [r.warn] : []) + renderRaw(r);
           $('p-add').disabled = false;

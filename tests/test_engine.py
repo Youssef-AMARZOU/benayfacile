@@ -79,7 +79,7 @@ def test_poteau_lambda_hors_domaine():
 def test_poteau_flexion_composee_capacite():
     r = e.poteau_b84(30, 30, 3.0, 25, 500, 800)
     as_f = r["ferraillage"]["as_fournie_cm2"]
-    m = e.poteau_moment_capacity(30, 30, as_f, 25, 500, 800, moment_knm=25)
+    m = e.poteau_moment_capacity(30, 30, as_f, 25, 500, 800, moment_knm=25, cover_mm=30, bar_mm=r["ferraillage"]["diametre_mm"], cadre_mm=8)
     assert m["n_verification_kn"] == pytest.approx(800, abs=1.0)
     assert m["moment_capable_knm"] > 0
 
@@ -201,8 +201,9 @@ def test_flexion_composee_capacite_nulle_signalee():
     lot = e.lot(e.LotInput(poteaux=[{"id": "P", "nom": "P", "a_cm": 20, "b_cm": 20, "lf_m": 2.1,
                                        "nu_kn": 4000, "mx_knm": 25, "my_knm": 10}], materiaux=MATERIAUX))
     assert any("aucun moment repris" in pb for pb in lot["poteaux"][0]["problemes"])
+    # d' = 30 + 8 + 4 = 42 mm, MRd = 43,94 kN·m par axe : (25 + 10) / 43,94 = 0,797
     ok = e.poteau(e.PoteauInput(a_cm=30, b_cm=30, lf_m=3, nu_kn=950, mx_knm=25, my_knm=10, fc28_mpa=25, fe_mpa=500, cover_mm=30))["flexion_composee"]
-    assert ok["taux_utilisation_moment"] == pytest.approx(0.741, abs=0.01) and ok["capacite_insuffisante"] is False
+    assert ok["taux_utilisation_moment"] == pytest.approx(0.797, abs=0.002) and ok["capacite_insuffisante"] is False
 
 
 # ---------- aciers de poutre constructibles (régression : « 1 HA32 », « 3 HA32 » en 25 cm) ----------

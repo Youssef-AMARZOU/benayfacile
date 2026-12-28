@@ -54,6 +54,13 @@ def choisir_barres(as_requis_cm2: float, d_max_mm: float = 32.0, n_max: int = 16
     return cand
 
 
+def diametre_cadre_poteau(d_long_mm) -> int:
+    """Diamètre des cadres d'un poteau : celui du plan de ferraillage, repris par la vérification du moment."""
+    if not d_long_mm:
+        raise DonneeManquante("Poteau : donnée manquante (diamètre des cadres : barres longitudinales inconnues)")
+    return 8 if d_long_mm <= 20 else 10
+
+
 def audit_ligne(libelle: str, calcul: float, declare: float, tolerance: float = 0.01) -> dict:
     """Audit arithmétique : compare un calcul refait à une valeur déclarée."""
     ok = abs(calcul - declare) <= tolerance

@@ -39,7 +39,7 @@ import ezdxf
 from ezdxf.enums import TextEntityAlignment
 from ezdxf.units import MM
 
-from common import (CATEGORIES_POUTRE, ROLES_POTEAU, cote_niveau, exiger_donnee, indice_file, lettre_file,  # noqa: F401
+from common import (CATEGORIES_POUTRE, ROLES_POTEAU, cote_niveau, diametre_cadre_poteau, exiger_donnee, indice_file, lettre_file,  # noqa: F401
                     rang_niveau, trier_niveaux)
 
 # ───────────────────────── aciers ─────────────────────────
@@ -65,7 +65,7 @@ def _barres(d: Optional[dict]) -> Optional[Tuple[int, int]]:
 
 
 def cadres_poteau(a_cm: float, b_cm: float, h_m: float, d_long: int) -> dict:
-    t = 8 if d_long <= 20 else 10
+    t = diametre_cadre_poteau(d_long)
     petit = min(a_cm, b_cm) / 100.0
     st_c = _arr(min(15 * d_long / 1000.0, 0.40, petit + 0.10))
     st_z = _arr(min(8 * d_long / 1000.0, 0.25 * petit, 0.15))

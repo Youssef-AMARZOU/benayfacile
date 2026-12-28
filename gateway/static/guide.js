@@ -83,7 +83,7 @@ const GLOSSAIRE = {
   'Nu,lim': "Effort maximal que le poteau peut reprendre avec les aciers choisis.",
   'Rapport Nu/Nu,lim': "Part de la capacité utilisée : doit rester inférieure ou égale à 1.",
   'As calc.': "Section d'acier nécessaire.",
-  'MRd (flexion composée)': "Moment que la section peut reprendre sous l'effort normal Nu.",
+  'MRd (flexion composée)': "Moments que la section peut reprendre sous l'effort normal Nu, sur chaque axe.",
   'Taux util. moment': "Part de la capacité en flexion utilisée : doit rester inférieure ou égale à 1.",
   'μ': "Moment réduit. Au-delà de μlim, il faudrait des aciers comprimés.",
   'μlim': "Limite au-delà de laquelle la section a besoin d'aciers comprimés.",

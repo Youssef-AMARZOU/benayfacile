@@ -684,9 +684,11 @@ def section_poteaux(liste: List[dict], m: dict) -> str:
          f"{fr(max(p.get('as_min_long_cm2') or 0, p.get('as_min_sect_cm2') or 0))} cm²"),
         ("Section maximale", im(r"A_{\max} = 5\,\%\, B"), f"{fr(p.get('as_max_5pct_cm2'))} cm²"),
     ]
-    if fc.get("moment_capable_knm") is not None:
-        lignes_calc.append(("Flexion composée", im(rf"M = {tx(fc.get('moment_applique_knm'), 1)}\ \text{{kN·m}} \le M_{{Rd}} = {tx(fc.get('moment_capable_knm'), 1)}\ \text{{kN·m}}"),
-                            f"taux {fr(fc.get('taux_utilisation_moment'), 2)}" if fc.get("taux_utilisation_moment") is not None else "—"))
+    if fc.get("mrdx_knm") is not None:
+        lignes_calc.append(("Position des aciers", im(rf"d' = c + \phi_t + \phi_l / 2 = {tx(p.get('enrobage_mm'), 0)} + {tx(fc.get('cadre_mm'), 0)} + {tx(fer.get('diametre_mm'), 0)} / 2"),
+                            f"{fr(fc.get('dprime_mm'), 0)} mm"))
+        lignes_calc.append(("Flexion composée", im(rf"\frac{{|M_x|}}{{M_{{Rd,x}}}} + \frac{{|M_y|}}{{M_{{Rd,y}}}} = \frac{{{tx(abs(fc['mx_knm']), 1)}}}{{{tx(fc['mrdx_knm'], 1)}}} + \frac{{{tx(abs(fc['my_knm']), 1)}}}{{{tx(fc['mrdy_knm'], 1)}}}"),
+                            f"taux {fr(fc.get('taux_utilisation_moment'), 2)}" if fc.get("taux_utilisation_moment") is not None else "aucun moment repris"))
     out.append(calcul(lignes_calc))
     return "".join(out)
 

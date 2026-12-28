@@ -408,7 +408,7 @@ const EN = new Map(Object.entries({
   [GLOSSAIRE['λ (lf/i)'], "Slenderness. Above 70, the BAEL simplified method no longer applies."],
   [GLOSSAIRE['α'], "Capacity reduction due to buckling."], [GLOSSAIRE['Nu,lim'], "Maximum axial force the column can carry with the chosen bars."],
   [GLOSSAIRE['Rapport Nu/Nu,lim'], "Share of capacity used: must stay at or below 1."], [GLOSSAIRE['As calc.'], "Required steel area."],
-  [GLOSSAIRE['MRd (flexion composée)'], "Moment the section can carry under the axial force Nu."],
+  [GLOSSAIRE['MRd (flexion composée)'], "Moments the section can carry under the axial force Nu, on each axis."],
   [GLOSSAIRE['Taux util. moment'], "Share of bending capacity used: must stay at or below 1."],
   [GLOSSAIRE['μ'], "Reduced moment. Above μlim, compression steel would be needed."],
   [GLOSSAIRE['μlim'], "Limit above which the section needs compression steel."],

@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from common import choisir_barres, section_bar
+from common import DonneeManquante, choisir_barres, diametre_cadre_poteau, section_bar
 
 HERE = pathlib.Path(__file__).resolve().parent
 # BNAY_DATA : dossier de données inscriptible (fixé par le lanceur .exe)
@@ -147,7 +147,7 @@ def flex_els(b_cm: float, d_m: float, as_cm2: float, fc28: float, fe: float,
 # Poteau BAEL B.8.4,1 — compression centrée + flexion composée (numérique)    #
 # --------------------------------------------------------------------------- #
 def _steel_stress(eps: float) -> float:
-    """ε>0 compression; fe/γs plateau; 200 GPa."""
+    """Contrainte en MPa ; ε>0 compression; fe/γs plateau; 200 GPa."""
     fe_s = float(fe_global) / GAMMA_S
     es = eps * 200e3  # MPa
     if es >= fe_s:
@@ -232,19 +232,23 @@ def poteau_b84(a_cm: float, b_cm: float, lf_m: float, fc28: float, fe: float,
 
 
 def poteau_moment_capacity(a_cm: float, h_cm: float, as_fournie_cm2: float, fc28: float, fe: float,
-                           nu_kn: float, cover_mm: float = 30.0, bar_mm: float = 14.0,
+                           nu_kn: float, *, cover_mm: float, bar_mm: float, cadre_mm: float,
                            moment_knm: float = 0.0) -> dict:
     """Capacité MRd en flexion composée (compression), diagramme rectangulaire 0,8 y.
 
     Résolution numérique de la profondeur d'axe neutre pour N fixé (N>0 compression).
-    Acier symétrique (même section en tête et pieds).
+    Moment autour de l'axe parallèle à a_cm : h_cm est la hauteur de la section dans le sens de la flexion.
+    Acier symétrique (même section en tête et pieds) ; d' = enrobage + Ø cadre + Ø barre / 2.
     """
+    for nom, v in (("enrobage", cover_mm), ("diamètre des barres", bar_mm), ("diamètre des cadres", cadre_mm)):
+        if not v:
+            raise DonneeManquante(f"Poteau : donnée manquante ({nom})")
     global fe_global
     fe_global = fe
     a_m = a_cm / 100.0
     h_m = h_cm / 100.0
     half = as_fournie_cm2 / 2.0 / 1e4  # m² par nappe
-    dprime = (cover_mm + bar_mm / 2) / 1000.0
+    dprime = (cover_mm + cadre_mm + bar_mm / 2) / 1000.0
     y_top = dprime
     y_bot = h_m - dprime
     sbc = sigma_bc_elu(fc28) * 1e6
@@ -255,8 +259,8 @@ def poteau_moment_capacity(a_cm: float, h_cm: float, as_fournie_cm2: float, fc28
         C = sbc * a_m * min(0.8 * x, h_m)
         # centroïde du diagramme rectangulaire : 0.4x depuis la fibre comprimée (ou h/2 si section capée)
         yc = 0.4 * x if 0.8 * x < h_m else h_m / 2.0
-        f_top = half * _steel_stress(eps_c * (x - y_top) / x) if x > 0 else 0.0
-        f_bot = half * _steel_stress(eps_c * (x - y_bot) / x) if x > 0 else 0.0
+        f_top = half * 1e6 * _steel_stress(eps_c * (x - y_top) / x) if x > 0 else 0.0
+        f_bot = half * 1e6 * _steel_stress(eps_c * (x - y_bot) / x) if x > 0 else 0.0
         nf = C + f_top + f_bot
         m = C * (h_m / 2.0 - yc) + f_top * (h_m / 2.0 - y_top) + f_bot * (h_m / 2.0 - y_bot)
         return nf, m
@@ -305,8 +309,31 @@ def poteau_moment_capacity(a_cm: float, h_cm: float, as_fournie_cm2: float, fc28
             "taux_utilisation_moment": round(ratio, 3) if ratio is not None else None,
             "capacite_insuffisante": bool(m_cap_knm == 0.0 and (not equilibre or abs(moment_knm) > 0)),
             "equilibre_atteint": bool(equilibre),
-            "n_verification_kn": round(float(nf) / 1000.0, 1),
+            "n_verification_kn": round(float(nf) / 1000.0, 1), "dprime_mm": round(dprime * 1000, 1),
             "hypotheses": "diagramme rectangulaire 0,8 y, acier symétrique nappe tête/pieds, εc = 3,5 ‰ (pivot B) ; si section entièrement comprimée résultat à justifier par A.4.4 / E.7."}
+
+
+def flexion_composee_poteau(a_cm: float, b_cm: float, ferraillage: dict, fc28: float, fe: float, nu_kn: float,
+                            mx_knm: float, my_knm: float, cover_mm: float) -> dict:
+    """Chaque moment est vérifié sur son axe : Mx fait travailler la hauteur b, My la hauteur a.
+
+    Somme linéaire |Mx|/MRdx + |My|/MRdy ≤ 1 : règle de l'application, sans citation BAEL (source en attente).
+    Seules les 4 barres d'angle sont comptées : la position des barres intermédiaires n'est pas connue ici.
+    """
+    d = ferraillage.get("diametre_mm")
+    cadre = diametre_cadre_poteau(d)
+    kw = dict(as_fournie_cm2=4 * section_bar(d), fc28=fc28, fe=fe, nu_kn=nu_kn, cover_mm=cover_mm, bar_mm=d, cadre_mm=cadre)
+    x = poteau_moment_capacity(a_cm, b_cm, moment_knm=mx_knm, **kw)
+    y = poteau_moment_capacity(b_cm, a_cm, moment_knm=my_knm, **kw)
+    mrdx, mrdy = x["moment_capable_knm"], y["moment_capable_knm"]
+    insuffisante = x["capacite_insuffisante"] or y["capacite_insuffisante"]
+    tx = None if insuffisante else abs(mx_knm) / mrdx if mrdx else 0.0
+    ty = None if insuffisante else abs(my_knm) / mrdy if mrdy else 0.0
+    return {"mrdx_knm": mrdx, "mrdy_knm": mrdy, "mx_knm": mx_knm, "my_knm": my_knm, "nu_kn": nu_kn,
+            "taux_x": None if tx is None else round(tx, 3), "taux_y": None if ty is None else round(ty, 3),
+            "taux_utilisation_moment": None if insuffisante else round(tx + ty, 3),
+            "capacite_insuffisante": insuffisante, "cadre_mm": cadre, "dprime_mm": x["dprime_mm"],
+            "source_interaction": "pending_source", "hypotheses": x["hypotheses"]}
 
 
 # --------------------------------------------------------------------------- #
@@ -392,6 +419,11 @@ class SismiqueInput(BaseModel):
 app = FastAPI(title="Bénayfacile — Moteur BAEL/RPS", version="1.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
+@app.exception_handler(DonneeManquante)
+async def donnee_manquante(request, exc):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
 @app.exception_handler(Exception)
 async def _all(request, exc):
     return JSONResponse(status_code=500, content={"erreur": str(exc)})
@@ -405,11 +437,9 @@ def poteau(inp: PoteauInput):
     res = poteau_b84(inp.a_cm, inp.b_cm, inp.lf_m, inp.fc28_mpa, inp.fe_mpa,
                      inp.nu_kn, inp.mx_knm, inp.my_knm, inp.cover_mm)
     # dimensionnement en flexion composée sur la section retenue
-    m = math.hypot(inp.mx_knm, inp.my_knm)
     as_ok = res["ferraillage"]["as_fournie_cm2"]
-    moment = poteau_moment_capacity(inp.a_cm, inp.b_cm, as_ok, inp.fc28_mpa, inp.fe_mpa,
-                                    inp.nu_kn, inp.cover_mm,
-                                    res["ferraillage"]["diametre_mm"], moment_knm=m)
+    moment = flexion_composee_poteau(inp.a_cm, inp.b_cm, res["ferraillage"], inp.fc28_mpa, inp.fe_mpa,
+                                     inp.nu_kn, inp.mx_knm, inp.my_knm, inp.cover_mm)
     # audit
     lam = res["lambda"]
     alpha = res["alpha"]
@@ -959,6 +989,9 @@ def lot(inp: LotInput):
                 res = calculer(construire(el))
                 pb = verdict(res)
                 ligne.update(resultat=res, statut="a_revoir" if pb else "verifie", problemes=pb)
+            except DonneeManquante as e:
+                ligne.update({"statut": "incomplet", "problemes": [str(e)],
+                              "raisons": [{"code": "missing_input", "texte": str(e)}]})
             except HTTPException as e:
                 ligne.update(statut="erreur", problemes=[str(e.detail)])
             except ValidationError as e:   # donnée hors domaine (section trop petite…)
