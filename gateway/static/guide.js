@@ -122,6 +122,8 @@ const CONSEILS = [
   [/τu/, "Augmentez la largeur ou la hauteur de la section."],
   [/aciers comprimés/, "Augmentez la hauteur de la poutre pour éviter les aciers comprimés."],
   [/poinçonnement/, "Augmentez l'épaisseur H de la semelle ou fc28."],
+  [/^soulèvement/, "L'élément est tendu sous cette combinaison : justifiez l'ancrage ou le lestage à part."],
+  [/signe de N/, "Vérifiez dans Robot qu'un poteau comprimé a bien un effort FX positif."],
   [/traction sous la semelle/, "Agrandissez la semelle ou recentrez la charge."],
   [/0,6 fc28/, "Augmentez l'épaisseur du voile ou fc28."],
   [/donnée manquante/, "Complétez la donnée dans Robot (ou dans le modèle), puis relancez le calcul."],

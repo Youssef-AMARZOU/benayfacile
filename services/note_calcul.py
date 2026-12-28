@@ -554,7 +554,11 @@ def modelisation(inp: dict) -> str:
         lignes.append(("Modèle", esc(r["nom"])))
     if oss.get("resume"):
         lignes.append(("Éléments", esc(", ".join(f"{v} {k}" for k, v in oss["resume"].items() if v))))
-    if oss.get("cas_elu") or oss.get("cas_els"):
+    if oss.get("combinaisons_lues"):
+        for typ in ("ELU", "ELS"):
+            noms = [c["nom"] for c in oss["combinaisons_lues"] if c["type"] == typ]
+            lignes.append((f"Combinaisons {typ} vérifiées", esc(", ".join(noms) or "aucune")))
+    elif oss.get("cas_elu") or oss.get("cas_els"):
         lignes.append(("Combinaisons lues", f"ELU n° {esc(oss.get('cas_elu'))}, ELS n° {esc(oss.get('cas_els'))}"))
     comb = r.get("combinaisons") or []
     if comb:
@@ -669,6 +673,9 @@ def section_poteaux(liste: List[dict], m: dict) -> str:
                             f"{fr(fc.get('dprime_mm'), 0)} mm"))
         lignes_calc.append(("Flexion composée", im(rf"\frac{{|M_x|}}{{M_{{Rd,x}}}} + \frac{{|M_y|}}{{M_{{Rd,y}}}} = \frac{{{tx(abs(fc['mx_knm']), 1)}}}{{{tx(fc['mrdx_knm'], 1)}}} + \frac{{{tx(abs(fc['my_knm']), 1)}}}{{{tx(fc['mrdy_knm'], 1)}}}"),
                             f"taux {fr(fc.get('taux_utilisation_moment'), 2)}" if fc.get("taux_utilisation_moment") is not None else "aucun moment repris"))
+        if fc.get("combinaison"):
+            lignes_calc.append(("Combinaison déterminante", esc(fc["combinaison"]),
+                                f"N = {fr(fc.get('nu_kn'), 1)} kN, Mx = {fr(fc['mx_knm'], 1)}, My = {fr(fc['my_knm'], 1)} kN·m"))
     out.append(calcul(lignes_calc))
     return "".join(out)
 

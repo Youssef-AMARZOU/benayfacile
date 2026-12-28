@@ -94,7 +94,7 @@ const EN = new Map(Object.entries({
   "Poutres : M = pl²/10 en travée, V = 1,15·pl/2 (continuité forfaitaire).": "Beams: M = pl²/10 at mid-span, V = 1.15·pl/2 (simplified continuity).",
   "Semelles : efforts en pied des poteaux du RDC.": "Footings: forces at the base of the ground-floor columns.",
   "Voiles : efforts sismiques forfaitaires de démonstration.": "Shear walls: simplified demonstration seismic forces.",
-  "Efforts : enveloppe des valeurs absolues sur 5 sections par barre.": "Forces: envelope of absolute values at 5 sections per bar.",
+  "Efforts : toutes les combinaisons ELU et ELS lues, sur 5 sections par barre ; N, Mx et My simultanés et signés.": "Forces: every ULS and SLS combination read, at 5 sections per bar; simultaneous signed N, Mx and My.",
   "lf = 0,7·l0 pour les poteaux (à adapter si nécessaire).": "lf = 0.7·l0 for columns (adjust if needed).",
   "Matériaux et sol": "Materials and soil", "Fissuration": "Cracking", "Peu préjudiciable": "Non-detrimental",
   "Préjudiciable": "Detrimental", "Très préjudiciable": "Highly detrimental", "Calculer tout le modèle": "Design the whole model",
@@ -462,12 +462,14 @@ function erreurChampEN(item) {
   return item;
 }
 const PROBLEMES_EN = [
-  [/^taux d'utilisation en flexion composée = (.+) > 1$/, m => `combined bending utilisation = ${m[1]} > 1`],
-  [/^section insuffisante en flexion composée \(aucun moment repris sous Nu\)$/, () => 'section too small in combined bending (no moment capacity under Nu)'],
+  [/^taux d'utilisation en flexion composée = (.+) > 1( \(.+\))?$/, m => `combined bending utilisation = ${m[1]} > 1${m[2] ?? ''}`],
+  [/^section insuffisante en flexion composée \(aucun moment repris sous Nu\)( \(.+\))?$/, m => `section too small in combined bending (no moment capacity under Nu)${m[1] ?? ''}`],
   [/^As = (.+) cm² > 5 % B = (.+) cm² : section trop petite$/, m => `As = ${m[1]} cm² > 5% B = ${m[2]} cm²: section too small`],
   [/^λ > 70 : méthode forfaitaire non applicable$/, () => 'λ > 70: simplified method not applicable'],
   [/^σst ELS dépassée$/, () => 'SLS σst exceeded'], [/^aciers comprimés nécessaires \(μ > μlim\)$/, () => 'compression steel needed (μ > μlim)'],
   [/^poinçonnement non vérifié$/, () => 'punching shear not verified'], [/^traction sous la semelle$/, () => 'tension under the footing'],
+  [/^soulèvement : N = (.+) kN \(traction\)( \(.+\))?$/, m => `uplift: N = ${m[1]} kN (tension)${m[2] ?? ''}`],
+  [/^[Ss]igne de N : la compression est lue négative, .+$/, () => 'sign of N: compression is read as negative, contrary to the Robot convention; to be confirmed in the model'],
   [/^compression > 0,6 fc28$/, () => 'compression > 0.6 fc28'], [/^donnée manquante : (.+)$/, m => `missing input: ${m[1]}`],
   [/^le ferraillage ne tient pas compte du moment \((.+), (.+)\)$/, m => `the reinforcement does not account for the moment (${m[1]}, ${m[2]})`],
   [/^flexion déviée \(Mx et My non nuls\) : à justifier$/, () => 'biaxial bending (Mx and My both non-zero): to be justified'],

@@ -344,6 +344,32 @@ def flexion_composee_poteau(a_cm: float, b_cm: float, ferraillage: dict, fc28: f
 Fissuration = Literal["peu_prejudiciable", "prejudiciable", "tres_prejudiciable"]
 
 
+class Combinaison(BaseModel):
+    """Efforts simultanés d'une combinaison, avec leur signe (N > 0 en compression)."""
+    nom: str
+    type: Literal["ELU", "ELS"]
+    position: Optional[float] = Field(None, description="0 à 1 le long de la barre ; vide pour un appui")
+    n_kn: float
+    mx_knm: float
+    my_knm: float
+
+
+def plus_grand_nu(inp) -> float:
+    """Plus grand effort normal ELU, ligne principale et combinaisons confondues."""
+    return max([inp.nu_kn] + [c.n_kn for c in inp.combinaisons if c.type == "ELU"])
+
+
+def situations(inp, type_: str, n: float, mx: float, my: float) -> List[dict]:
+    """Triplets (N, Mx, My) à vérifier : chaque combinaison du type demandé, et la ligne principale si elle en diffère.
+    N, Mx et My d'un triplet agissent ensemble : on ne combine jamais le maximum de l'un avec celui d'un autre."""
+    vus = {}
+    for c in inp.combinaisons:
+        if c.type == type_:
+            vus.setdefault((c.n_kn, c.mx_knm, c.my_knm), (c.nom, c.position))
+    vus.setdefault((n, mx, my), ("ligne principale" if inp.combinaisons else None, None))
+    return [{"n_kn": k[0], "mx_knm": k[1], "my_knm": k[2], "nom": v[0], "position": v[1]} for k, v in vus.items()]
+
+
 class PoteauInput(BaseModel):
     a_cm: float = Field(..., gt=5, description="petit côté (cm)")
     b_cm: float = Field(..., gt=5)
@@ -355,6 +381,8 @@ class PoteauInput(BaseModel):
     my_knm: float = 0.0
     cover_mm: float
     cas_non_lus: List[str] = []
+    combinaisons: List[Combinaison] = []
+    a_confirmer: List[str] = Field([], description="signe ou orientation des axes non confirmés")
 
 class PoutreInput(BaseModel):
     b_cm: float = Field(..., gt=10)
@@ -381,6 +409,8 @@ class SemelleInput(BaseModel):
     fe_mpa: float
     cover_mm: float
     cas_non_lus: List[str] = []
+    combinaisons: List[Combinaison] = Field([], description="ELS : contrainte du sol ; ELU : effort normal ultime")
+    a_confirmer: List[str] = Field([], description="signe ou orientation des axes non confirmés")
 
 class SemelleFilanteInput(SemelleInput):
     longueur_m: float = 1.0
@@ -441,11 +471,15 @@ def health():
 @app.post("/poteau")
 def poteau(inp: PoteauInput):
     res = poteau_b84(inp.a_cm, inp.b_cm, inp.lf_m, inp.fc28_mpa, inp.fe_mpa,
-                     inp.nu_kn, inp.mx_knm, inp.my_knm, inp.cover_mm)
+                     plus_grand_nu(inp), inp.mx_knm, inp.my_knm, inp.cover_mm)
     # dimensionnement en flexion composée sur la section retenue
     as_ok = res["ferraillage"]["as_fournie_cm2"]
-    moment = flexion_composee_poteau(inp.a_cm, inp.b_cm, res["ferraillage"], inp.fc28_mpa, inp.fe_mpa,
-                                     inp.nu_kn, inp.mx_knm, inp.my_knm, inp.cover_mm)
+    # chaque combinaison avec son propre effort normal ; la traction n'est pas calculée (statut « uplift »)
+    controles = [{**flexion_composee_poteau(inp.a_cm, inp.b_cm, res["ferraillage"], inp.fc28_mpa, inp.fe_mpa,
+                                            s["n_kn"], s["mx_knm"], s["my_knm"], inp.cover_mm),
+                  "combinaison": s["nom"], "position": s["position"]}
+                 for s in situations(inp, "ELU", inp.nu_kn, inp.mx_knm, inp.my_knm) if s["n_kn"] > 0]
+    moment = max(controles, key=lambda c: (c["capacite_insuffisante"], c["taux_utilisation_moment"] or 0.0, c["nu_kn"]))
     # audit
     lam = res["lambda"]
     alpha = res["alpha"]
@@ -552,23 +586,28 @@ def poutre(inp: PoutreInput):
 
 def _dimensionner_semelle(inp, unite: str):
     sigma_sol_pa = inp.sigma_sol_bar * 1e5  # bar -> Pa (1 bar = 0.1 MPa = 1e5 Pa)
-    nu_kn = inp.nu_kn
-    ns_n = inp.ns_kn * 1000.0
+    nu_kn = plus_grand_nu(inp)
     nu_n = nu_kn * 1000.0
     a_m, b_m = inp.a_poteau_cm / 100.0, inp.b_poteau_cm / 100.0
     # un rectangle a un coin de chaque côté : la contrainte extrême ne dépend pas du signe des moments
-    mx, my = abs(inp.Mx_knm), abs(inp.My_knm)
+    # N, Mx et My viennent de la même combinaison ELS ; une réaction en traction ne se règle pas en agrandissant (« uplift »)
+    els = [s for s in situations(inp, "ELS", inp.ns_kn, inp.Mx_knm, inp.My_knm) if s["n_kn"] > 0]
+
+    def contraintes(A, B):
+        """(σmax, σmin) en Pa sous chaque combinaison ELS."""
+        sortie = []
+        for s in els:
+            sigma_n = s["n_kn"] * 1000 / (A * B)
+            sigma_m = 6 * abs(s["mx_knm"]) * 1000 / (A * B**2) + 6 * abs(s["my_knm"]) * 1000 / (B * A**2)
+            sortie.append((sigma_n + sigma_m, sigma_n - sigma_m))
+        return sortie
     # aire semelle: d'abord centrée
     # si moments: dimensionner sur σmax côté sollicité (itération)
     B = max(a_m, b_m) + 0.6
     A = max(a_m, b_m) + 0.6
     for _ in range(200):
-        area = A * B
-        sig_max = ns_n / area
-        sig_min = ns_n / area
-        if mx or my:
-            sig_max = ns_n / area + 6 * mx * 1000 / (A * B**2) + 6 * my * 1000 / (B * A**2)
-            sig_min = ns_n / area - 6 * mx * 1000 / (A * B**2) - 6 * my * 1000 / (B * A**2)
+        sigmas = contraintes(A, B)
+        sig_max, sig_min = max(s[0] for s in sigmas), min(s[1] for s in sigmas)
         if sig_max <= sigma_sol_pa and sig_min >= 0:
             break
         # augmenter
@@ -605,8 +644,10 @@ def _dimensionner_semelle(inp, unite: str):
     # poinçonnement
     uc = 2 * (a_m + b_m + 2 * h_m)
     nu_poinc = 0.045 * uc * h_m * inp.fc28_mpa * 1e6 / GAMMA_B / 1000.0
-    sig_max_pa = ns_n / (A * B) + 6 * mx * 1000 / (A * B**2) + 6 * my * 1000 / (B * A**2) if (mx or my) else ns_n / (A * B)
-    sig_min_pa = ns_n / (A * B) - 6 * mx * 1000 / (A * B**2) - 6 * my * 1000 / (B * A**2) if (mx or my) else ns_n / (A * B)
+    sigmas = contraintes(A, B)
+    sig_max_pa, sig_min_pa = max(s[0] for s in sigmas), min(s[1] for s in sigmas)
+    dimensionnante = els[[s[0] for s in sigmas].index(sig_max_pa)]
+    ns_n = dimensionnante["n_kn"] * 1000.0
     from common import audit_ligne
     res = {
         "type": unite,
@@ -615,6 +656,9 @@ def _dimensionner_semelle(inp, unite: str):
         "sigma_sol_bar": inp.sigma_sol_bar,
         "fc28_mpa": inp.fc28_mpa, "fe_mpa": inp.fe_mpa, "enrobage_mm": inp.cover_mm,
         "sigma_max_bar": round(sig_max_pa / 1e5, 3), "sigma_min_bar": round(sig_min_pa / 1e5, 3),
+        "combinaison": dimensionnante["nom"],
+        "combinaisons_sol": [{**s, "sigma_max_bar": round(v[0] / 1e5, 3), "sigma_min_bar": round(v[1] / 1e5, 3)}
+                             for s, v in zip(els, sigmas)],
         "asx_cm2": round(as_x, 2), "asy_cm2": round(as_y, 2),
         "acier_x": choix_x["choix"], "acier_y": choix_y["choix"],
         "choix_x": choix_x, "choix_y": choix_y,
@@ -634,7 +678,7 @@ def _dimensionner_semelle(inp, unite: str):
     if not res["poinconnement"]["ok"]:
         res["avertissements"].append("Poinçonnement non vérifié : augmenter H ou fc28.")
     res["audit"] = [
-        audit_ligne("σ = N/(A B)", ns_n / (A * B) / 1e5, res["sigma_max_bar"] if not (mx or my) else res["sigma_max_bar"], 0.05),
+        audit_ligne("σ = N/(A B)", ns_n / (A * B) / 1e5, res["sigma_max_bar"], 0.05),
         audit_ligne("As = Nu (A-a)/(8 d σs)", nu_n * (A - a_m) / (8 * d_m * sigma_s_elu(inp.fe_mpa) * 1e6) * 1e4, as_x, 0.05),
         audit_ligne("Q × P = T (poids semelle)", A * B * h_m * 2.5, res["poids_T"], 0.05),
     ]
@@ -650,7 +694,7 @@ def semelle_filante(inp: SemelleFilanteInput):
     # restitution par mètre linéaire
     d_m = res["d_m"]
     a_m = inp.a_poteau_cm / 100.0
-    nu_n = inp.nu_kn * 1000.0
+    nu_n = plus_grand_nu(inp) * 1000.0
     A = res["A_m"]
     as_par_m = nu_n * (A - a_m) / (8 * d_m * sigma_s_elu(inp.fe_mpa) * 1e6) * 1e4
     res["as_cm2_par_ml"] = round(as_par_m, 2)
@@ -967,6 +1011,7 @@ def lot(inp: LotInput):
         traiter("poteaux", el, ["a_cm", "b_cm", "lf_m", "nu_kn", "mx_knm", "my_knm"],
                 lambda e: PoteauInput(a_cm=e["a_cm"], b_cm=e["b_cm"], lf_m=e["lf_m"], nu_kn=e["nu_kn"],
                                       mx_knm=e["mx_knm"], my_knm=e["my_knm"], cas_non_lus=e.get("cas_non_lus") or [],
+                                      combinaisons=e.get("combinaisons") or [], a_confirmer=e.get("a_confirmer") or [],
                                       fc28_mpa=m.fc28_mpa, fe_mpa=m.fe_mpa, cover_mm=m.enrobage_poteau_mm),
                 poteau)
     for el in inp.poutres:
@@ -981,6 +1026,7 @@ def lot(inp: LotInput):
         traiter("semelles", el, ["ns_kn", "nu_kn", "mx_knm", "my_knm", "a_poteau_cm", "b_poteau_cm"],
                 lambda e: SemelleInput(ns_kn=e["ns_kn"], nu_kn=e["nu_kn"],
                                        Mx_knm=e["mx_knm"], My_knm=e["my_knm"], cas_non_lus=e.get("cas_non_lus") or [],
+                                       combinaisons=e.get("combinaisons") or [], a_confirmer=e.get("a_confirmer") or [],
                                        a_poteau_cm=e["a_poteau_cm"], b_poteau_cm=e["b_poteau_cm"],
                                        sigma_sol_bar=m.sigma_sol_bar, fc28_mpa=m.fc28_mpa,
                                        fe_mpa=m.fe_mpa, cover_mm=m.enrobage_semelle_mm),

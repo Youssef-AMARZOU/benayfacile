@@ -448,6 +448,9 @@ _Q = re.compile(r"(^|[^A-Z])(Q\d*|EXPL\w*|LL|LIVE\w*|SURCH\w*|IMPOS\w*)([^A-Z]|$
 # Actions ni permanentes ni d'exploitation, reconnues au nom même quand la nature du cas est restée celle par défaut.
 _AUTRE_ACTION = re.compile(r"SEISM|SISM|SÉISM|VENT|WIND|ACCID|NEIGE|SNOW|TEMP|RETRAIT")
 
+# Situations sismiques et accidentelles : d'autres coefficients et d'autres règles ; jamais lues comme un ELU courant.
+_ACCIDENTELLE = re.compile(r"SEISM|SISM|SÉISM|ACCID|(^|[^A-Z])ACC([^A-Z]|$)")
+
 # Une combinaison de calcul : liste de (numéro de cas, coefficient)
 Combinaison = List[Tuple[int, float]]
 
@@ -504,6 +507,38 @@ def combinaisons_de_calcul(cas: Sequence[Tuple[int, str, Optional[int], Optional
     return elu_c, els_c, remarques
 
 
+def _type_nomme(nom: str) -> Optional[str]:
+    """ELU ou ELS d'après le nom d'une combinaison ; None pour une enveloppe ou une situation accidentelle.
+    Dans une enveloppe Robot (« ELU+ », « ELS- »), N, Mx et My extrêmes ne se produisent pas ensemble."""
+    n = (nom or "").upper()
+    if _ACCIDENTELLE.search(n) or re.search(r"[+\-]\s*$", n) or re.search(r"(^|[^A-Z])ENV", n):
+        return None
+    for typ, mots in (("ELU", MOTS_ELU), ("ELS", MOTS_ELS)):
+        if any(re.search(rf"(^|[^A-Z]){m}([^A-Z]|$)", n) for m in mots):
+            return typ
+    return None
+
+
+def combinaisons_a_verifier(cas: Sequence[Tuple[int, str, Optional[int], Optional[int]]],
+                            cas_elu: Optional[int] = None, cas_els: Optional[int] = None
+                            ) -> Tuple[List[Tuple[str, str, Combinaison]], List[str]]:
+    """Toutes les combinaisons ELU et ELS à lire, (nom, type, cas et coefficients), et les remarques.
+    Un type absent du projet est reconstitué à partir des cas simples (voir `combinaisons_de_calcul`)."""
+    impose = {n: t for n, t in ((cas_elu, "ELU"), (cas_els, "ELS")) if n is not None}
+    noms = {n: nom for n, nom, _, _ in cas}
+    lues = [(nom, impose.get(n) or _type_nomme(nom), [(n, 1.0)]) for n, nom, _, _ in cas]
+    lues = [c for c in lues if c[1]]
+    lues += [(f"cas {n}", t, [(n, 1.0)]) for n, t in impose.items() if n not in noms]
+    premier = {t: next((c[2][0][0] for c in lues if c[1] == t), None) for t in ("ELU", "ELS")}
+    ecartes = {n for n, nom, _, _ in cas if _type_nomme(nom) is None and (
+        _ACCIDENTELLE.search((nom or "").upper()) or choisir_cas([(n, nom)], None, None) != (None, None))}
+    elu, els, remarques = combinaisons_de_calcul([c for c in cas if c[0] not in ecartes], premier["ELU"], premier["ELS"])
+    for typ, comb, libelle in (("ELU", elu, "1,35 G + 1,5 Q"), ("ELS", els, "G + Q")):
+        if premier[typ] is None and comb:
+            lues.append((f"{typ} {libelle}", typ, comb))
+    return lues, remarques
+
+
 def cas_non_lus(cas: Sequence[Tuple[int, str, Optional[int], Optional[int]]], lus: Sequence[int]) -> List[str]:
     """Noms des cas du projet qu'aucune combinaison lue ne couvre (séisme, vent, accidentel, autres combinaisons…).
     `lus` : cas et combinaisons lus, avec les cas qui les composent. Un cas simple de charges permanentes ou
@@ -515,7 +550,9 @@ def cas_non_lus(cas: Sequence[Tuple[int, str, Optional[int], Optional[int]]], lu
         n = (nom or "").upper()
         g, q = bool(_G.search(n)), bool(_Q.search(n))
         connu = (g != q if nature is None else True) and not _AUTRE_ACTION.search(n)
-        if num in lus or (typ in (None, simple) and nature in gravitaires and connu):
+        seisme_ou_accident = _ACCIDENTELLE.search(n) or (
+            nature is not None and nature in (_const("I_CN_SEISMIC", -1), _const("I_CN_ACCIDENTAL", -1)))
+        if (num in lus and not seisme_ou_accident) or (typ in (None, simple) and nature in gravitaires and connu):
             continue
         sortie.append(nom)
     return sortie
@@ -673,6 +710,33 @@ def _section_barre(barre, struct, type_section: int) -> Tuple[str, Optional[Tupl
     return nom, None
 
 
+def sens_compression(elements: Sequence[List[dict]]) -> int:
+    """Signe (+1 ou −1) de la compression dans les valeurs lues : celui de la charge totale sous le premier ELS
+    (à défaut, la première combinaison), puisqu'un bâtiment descend ses charges vers le sol."""
+    tous = [p for pts in elements for p in pts]
+    ref = next((p for p in tous if p["type"] == "ELS"), tous[0] if tous else None)
+    if ref is None:
+        return 1
+    total = sum(p["n"] for p in tous if (p["nom"], p["position"]) == (ref["nom"], ref["position"]))
+    return -1 if total < 0 else 1
+
+
+def signer(points: Sequence[dict], sens: int) -> List[dict]:
+    """Combinaisons d'un élément : N > 0 en compression, moments avec leur signe, points identiques regroupés."""
+    vus = {}
+    for p in points:
+        n, mx, my = (round(v, 1) + 0.0 for v in (sens * p["n"], p["mx"], p["my"]))      # + 0.0 : pas de « -0.0 »
+        vus.setdefault((p["nom"], p["type"], n, mx, my), {"nom": p["nom"], "type": p["type"], "position": p["position"],
+                                                          "n_kn": n, "mx_knm": mx, "my_knm": my})
+    return list(vus.values())
+
+
+def principale(combinaisons: Sequence[dict], typ: str) -> Optional[dict]:
+    """Combinaison de plus grand effort normal ; à égalité, celle de plus grands moments."""
+    return max((c for c in combinaisons if c["type"] == typ), default=None,
+               key=lambda c: (c["n_kn"], abs(c["mx_knm"]) + abs(c["my_knm"])))
+
+
 def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Optional[int] = None) -> dict:
     """Lit le projet Robot ouvert. Chaque élément illisible est signalé, pas inventé."""
     struct = projet.Structure
@@ -694,9 +758,9 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
         except Exception:
             pass
         cas.append((int(c.Number), str(c.Name), nature, typ))
-    comb_elu, comb_els, rem_cas = combinaisons_de_calcul(cas, cas_elu, cas_els)
+    combinaisons, rem_cas = combinaisons_a_verifier(cas, cas_elu, cas_els)
     remarques += rem_cas
-    non_lus = cas_non_lus(cas, _composants(struct, comb_elu) + _composants(struct, comb_els))
+    non_lus = cas_non_lus(cas, [n for _, _, c in combinaisons for n in _composants(struct, c)])
     if non_lus:
         remarques.append("Cas de charge non vérifiés : " + ", ".join(non_lus)
                          + ". Tous les éléments restent « à revoir » tant qu'ils ne sont pas pris en compte.")
@@ -786,19 +850,24 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
     efforts = resultats.Bars.Forces
     reactions = resultats.Nodes.Reactions
 
-    def efforts_barre(num: int, comb: Optional[Combinaison]) -> Optional[dict]:
-        if not comb:
-            return None
-        fx = fz = my = mz = 0.0
-        my_min = math.inf
-        for pos in POSITIONS:
-            f = _combiner(lambda c: efforts.Value(num, c, pos), comb, ("FX", "FZ", "MY", "MZ"))
-            fx = max(fx, abs(f["FX"])); fz = max(fz, abs(f["FZ"]))
-            my = max(my, abs(f["MY"])); my_min = min(my_min, f["MY"]); mz = max(mz, abs(f["MZ"]))
-        return {"n": fx / 1e3, "v": fz / 1e3, "my": my / 1e3, "mz": mz / 1e3,
-                "my_appui": min(my_min, 0.0) / 1e3}   # N → kN
+    def efforts_barre(num: int) -> List[dict]:
+        """Efforts simultanés et signés (kN, kN·m), pour chaque combinaison et chaque section de la barre."""
+        points = []
+        for nom, typ, comb in combinaisons:
+            for pos in POSITIONS:
+                f = _combiner(lambda c: efforts.Value(num, c, pos), comb, ("FX", "FZ", "MY", "MZ"))
+                points.append({"nom": nom, "type": typ, "position": pos, "n": f["FX"] / 1e3, "v": f["FZ"] / 1e3,
+                               "mx": f["MY"] / 1e3, "my": f["MZ"] / 1e3})
+        return points
+
+    def enveloppe_poutre(points: List[dict], typ: str) -> Optional[dict]:
+        """Poutre : flexion et effort tranchant se vérifient séparément, chacun sous son maximum."""
+        p = [x for x in points if x["type"] == typ]
+        return {"my": max(abs(x["mx"]) for x in p), "v": max(abs(x["v"]) for x in p),
+                "my_appui": min(min(x["mx"] for x in p), 0.0)} if p else None
 
     poteaux, poutres, pieds = [], [], {}
+    points_poteaux: List[Tuple[dict, List[dict]]] = []
     infos_poutres = []
     # semelle sous un poteau dont le pied ne repose ni sur la tête d'un autre poteau ni sur un plancher porté
     # (poteau naissant) : fondations à plusieurs altitudes et terrain en pente compris
@@ -811,9 +880,9 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
         niv = indice_niveau_sous(bas[2] if genre == "poteau" else (p1[2] + p2[2]) / 2, niveaux)
         longueur = math.dist(p1, p2)
         try:
-            u, s = efforts_barre(num, comb_elu), efforts_barre(num, comb_els)
+            points = efforts_barre(num)
         except Exception as e:
-            u = s = None
+            points = []
             erreurs.note("Efforts des barres", f"barre {num}", e)
         if genre == "poteau":
             axe = libelle_axe(bas[0], bas[1], trame_x, trame_y)
@@ -824,16 +893,17 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
                   "x_m": round(bas[0], 3), "y_m": round(bas[1], 3), "z_m": round(bas[2], 3),
                   "a_cm": dims[0] if dims else None, "b_cm": dims[1] if dims else None,
                   "hauteur_m": round(longueur, 2), "lf_m": round(COEF_LF * longueur, 2),
-                  "nu_kn": round(u["n"], 1) if u else None, "ns_kn": round(s["n"], 1) if s else None,
-                  "mx_knm": round(u["my"], 1) if u else None, "my_knm": round(u["mz"], 1) if u else None,
+                  "nu_kn": None, "ns_kn": None, "mx_knm": None, "my_knm": None,      # remplis une fois le signe de N connu
                   "cas_non_lus": non_lus,
                   "section_robot": section_nom}
             poteaux.append(el)
+            points_poteaux.append((el, points))
             sur_tete = (round(bas[0], 2), round(bas[1], 2), round(bas[2], 2)) in tetes
             sur_poutre = any(abs(bas[2] - z) <= TOL_Z for z in z_poutres) and niv > 0
             if not sur_tete and not sur_poutre:
                 pieds[num] = (bas, el)
         else:
+            u, s = enveloppe_poutre(points, "ELU"), enveloppe_poutre(points, "ELS")
             el = {"id": f"B{num}", "nom": f"Pt {num}", "niveau": nom_plancher(niv),
                   "x1_m": round(p1[0], 3), "y1_m": round(p1[1], 3), "x2_m": round(p2[0], 3), "y2_m": round(p2[1], 3),
                   "z_m": round((p1[2] + p2[2]) / 2, 3), "z1_m": round(p1[2], 3), "z2_m": round(p2[2], 3),
@@ -845,6 +915,20 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
                   "m_appui_knm": round(u["my_appui"], 1) if u else None, "cas_non_lus": non_lus, "section_robot": section_nom}
             poutres.append(el)
             infos_poutres.append((el, niv, noms_barre(barre)[1], num))
+    sens, inverse = sens_compression([p for _, p in points_poteaux]), None
+    if sens < 0:       # contraire à la convention documentée de Robot (FX > 0 en compression)
+        inverse = ("signe de N : la compression est lue négative, au contraire de la convention Robot ; "
+                   "à confirmer dans le modèle")
+        remarques.append(inverse[0].upper() + inverse[1:] + ".")
+    for el, points in points_poteaux:
+        el["combinaisons"] = signer(points, sens)
+        el["a_confirmer"] = [inverse] if inverse else []
+        u, s = principale(el["combinaisons"], "ELU"), principale(el["combinaisons"], "ELS")
+        if u:
+            el.update(nu_kn=u["n_kn"], mx_knm=u["mx_knm"], my_knm=u["my_knm"])
+        if s:
+            el["ns_kn"] = s["n_kn"]
+
     autres = [{"id": f"I{num}", "nom": f"Barre {num}", "genre": "barre inclinée",
                "pts": [[round(c, 3) for c in p1], [round(c, 3) for c in p2]]} for num, p1, p2 in inclinees]
     if inclinees:
@@ -854,18 +938,23 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
     # semelles : réactions aux nœuds d'appui en pied des poteaux du niveau bas
     semelles = []
     noeud_par_point = {v: k for k, v in noeuds.items()}
-    for num, (bas, pot) in pieds.items():
+    points_appuis: Dict[int, List[dict]] = {}
+    for num, (bas, _) in pieds.items():
         n_num = noeud_par_point.get(bas)
-        ns = nu = mx = my = None
         try:
-            r = _combiner(lambda c: reactions.Value(n_num, c), comb_elu, ("FZ", "MX", "MY"))
-            if r:
-                nu, mx, my = abs(r["FZ"]) / 1e3, abs(r["MX"]) / 1e3, abs(r["MY"]) / 1e3
-            r = _combiner(lambda c: reactions.Value(n_num, c), comb_els, ("FZ",))
-            if r:
-                ns = abs(r["FZ"]) / 1e3
+            lus = []
+            for nom, typ, comb in combinaisons:
+                r = _combiner(lambda c: reactions.Value(n_num, c), comb, ("FZ", "MX", "MY"))
+                lus.append({"nom": nom, "type": typ, "position": None, "n": r["FZ"] / 1e3, "mx": r["MX"] / 1e3, "my": r["MY"] / 1e3})
+            points_appuis[num] = lus
         except Exception as e:
             erreurs.note("Réactions d'appui", f"nœud {n_num}", e)
+    # une réaction de compression a le signe de la charge verticale totale ; un appui de signe contraire se soulève
+    sens_r = sens_compression(list(points_appuis.values()))
+    for num, (bas, pot) in pieds.items():
+        n_num = noeud_par_point.get(bas)
+        appui = signer(points_appuis.get(num, []), sens_r)
+        u, s = principale(appui, "ELU"), principale(appui, "ELS")
         if pot.get("role") == "fut":
             fut = {"z_bas_m": round(bas[2], 3), "z_haut_m": round(niveaux[0], 3),
                    "hauteur_m": round(niveaux[0] - bas[2], 2), "modelise": True,
@@ -878,10 +967,10 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
                          "x_m": round(bas[0], 3), "y_m": round(bas[1], 3), "z_m": round(bas[2], 3),
                          "fut": {**fut, "a_cm": pot["a_cm"], "b_cm": pot["b_cm"], "poteau": pot["id"]},
                          "a_poteau_cm": pot["a_cm"], "b_poteau_cm": pot["b_cm"],
-                         "ns_kn": round(ns, 1) if ns is not None else None,
-                         "nu_kn": round(nu, 1) if nu is not None else None,
-                         "mx_knm": round(mx, 1) if mx is not None else None,
-                         "my_knm": round(my, 1) if my is not None else None, "cas_non_lus": non_lus})
+                         # N, Mx et My de la même combinaison ELS : contrôle de la contrainte du sol
+                         "ns_kn": s["n_kn"] if s else None, "mx_knm": s["mx_knm"] if s else None,
+                         "my_knm": s["my_knm"] if s else None, "nu_kn": u["n_kn"] if u else None,
+                         "combinaisons": appui, "cas_non_lus": non_lus})
 
     # voiles : panneaux verticaux ; géométrie lue, efforts réduits à saisir (non exposés simplement par l'API)
     # dalles et balcons : panneaux horizontaux ; géométrie et épaisseur lues, charges g et q à saisir
@@ -979,11 +1068,12 @@ def extraire_ossature_com(projet, cas_elu: Optional[int] = None, cas_els: Option
                          "z_plancher_bas_m": round(niveaux[0], 3) if niveaux else None,
                          "z_dessus_futs_m": _unique([sm["fut"]["z_haut_m"] for sm in semelles])},
            "trame_x_m": trame_x, "trame_y_m": trame_y,
-           "source": "robot", "cas_elu": comb_elu[0][0] if comb_elu and len(comb_elu) == 1 else None,
-           "cas_els": comb_els[0][0] if comb_els and len(comb_els) == 1 else None,
+           "source": "robot", **{f"cas_{t.lower()}": next((c[0][0] for _, typ, c in combinaisons if typ == t and len(c) == 1), None)
+                                 for t in ("ELU", "ELS")},
+           "combinaisons_lues": [{"nom": nom, "type": typ} for nom, typ, _ in combinaisons],
            "cas_non_lus": non_lus,
            "cas": [{"numero": n, "nom": nom} for n, nom, _, _ in cas],
-           "hypotheses": ["Efforts : enveloppe des valeurs absolues sur 5 sections par barre.",
+           "hypotheses": ["Efforts : toutes les combinaisons ELU et ELS lues, sur 5 sections par barre ; N, Mx et My simultanés et signés.",
                           "lf = 0,7·l0 pour les poteaux (à adapter si nécessaire)."],
            "remarques": remarques}
     oss["resume"] = _resume(oss)
